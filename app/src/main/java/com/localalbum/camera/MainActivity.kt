@@ -324,6 +324,7 @@ private fun AlbumCameraApp() {
     var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
     var organizeGameMode by rememberSaveable { mutableStateOf(false) }
     var organizeWeeklyMode by rememberSaveable { mutableStateOf(false) }
+    var weeklyInputVersion by remember { mutableStateOf(0) }
     val activeWeekKey = currentWeekKey()
     var weeklyComplete by remember { mutableStateOf(WeeklyOrganizerStore.isComplete(context, activeWeekKey)) }
     var showWeeklyCompleteDialog by remember { mutableStateOf(false) }
@@ -893,6 +894,7 @@ private fun AlbumCameraApp() {
             },
             trashCount = trash.size,
             weeklyMode = organizeWeeklyMode,
+            inputVersion = weeklyInputVersion,
             weeklyComplete = weeklyComplete,
             onRestartWeekly = {
                 WeeklyOrganizerStore.reset(context, activeWeekKey)
@@ -904,6 +906,7 @@ private fun AlbumCameraApp() {
                 weeklyComplete = false
                 weeklySessionStagedUris = emptySet()
                 organizePhotos = remaining
+                weeklyInputVersion++
             },
             onWeeklyComplete = {
                 weeklyComplete = WeeklyOrganizerStore.finish(context, activeWeekKey, weeklySessionStagedUris)
@@ -2073,7 +2076,7 @@ private fun PhotoViewerScreen(
     if (photos.isEmpty()) { onClose(); return }
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, photos.lastIndex), pageCount = { photos.size })
     val scope = rememberCoroutineScope()
-    var autoPlaying by remember { mutableStateOf(autoPlayEnabled) }
+    var autoPlaying by remember { mutableStateOf(false) }
     var autoDeleteDelayMillis by remember { mutableStateOf(1500L) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var expandedImage by remember { mutableStateOf(false) }
@@ -2320,13 +2323,14 @@ private fun OrganizePhotosScreen(
     onTrash: (List<PhotoItem>) -> Unit,
     trashCount: Int,
     weeklyMode: Boolean,
+    inputVersion: Int,
     weeklyComplete: Boolean,
     onRestartWeekly: () -> Unit,
     onWeeklyComplete: () -> Unit,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-    val sourcePhotos = remember(restoreVersion, photos) { photos }
+    val sourcePhotos = remember(restoreVersion, inputVersion) { photos }
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var selecting by remember { mutableStateOf(false) }
     val selectionBounds = remember { mutableStateMapOf<Uri, Rect>() }
