@@ -3412,7 +3412,14 @@ private fun VideoReviewScreen(
         }
         if (currentVideo != null) {
             AndroidView(
-                    factory = { ctx -> PlayerView(ctx).apply { useController = false; setKeepContentOnPlayerReset(false); resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT; this.player = player } },
+                    factory = { ctx ->
+                        (android.view.LayoutInflater.from(ctx).inflate(R.layout.video_player_view, null, false) as PlayerView).apply {
+                            useController = false
+                            setKeepContentOnPlayerReset(false)
+                            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            this.player = player
+                        }
+                    },
                     update = { it.player = player },
                     modifier = Modifier
                         .fillMaxSize()
@@ -3483,7 +3490,6 @@ private fun VideoReviewScreen(
                                     else -> -1
                                 }
                                 if (nextIndex in videos.indices) {
-                                    val outgoingVideo = currentVideo
                                     val targetVideo = videos[nextIndex]
                                     val finalOffset = if (totalVertical < 0f) -contentHeight else contentHeight
                                     swipeJob?.cancel()
@@ -3491,7 +3497,6 @@ private fun VideoReviewScreen(
                                         swipeOffset.animateTo(finalOffset, tween(180))
                                         currentUri = targetVideo.uri
                                         swipeOffset.snapTo(0f)
-                                        outgoingVideo?.let(onKeep)
                                     }
                                 } else if (kotlin.math.abs(totalVertical) > viewConfiguration.touchSlop) {
                                     swipeJob?.cancel()
