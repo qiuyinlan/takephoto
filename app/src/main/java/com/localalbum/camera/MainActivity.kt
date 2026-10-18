@@ -177,6 +177,9 @@ import androidx.media3.ui.PlayerView
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.Executor
 import java.io.File
 import kotlin.math.abs
@@ -228,6 +231,50 @@ private const val MODE_MONTH = "\u6309\u6708\u4efd\u6574\u7406"
 private const val MODE_ALL = "\u5168\u90e8\u6574\u7406"
 private const val MONTH_FORMAT = "yyyy\u5e74MM\u6708"
 
+private fun currentWeekKey(): String =
+    LocalDate.now().with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
+
+private fun PhotoItem.isInWeek(weekKey: String): Boolean {
+    val start = LocalDate.parse(weekKey).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val end = LocalDate.parse(weekKey).plusDays(7).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    return dateMillis in start until end
+}
+
+private object WeeklyOrganizerStore {
+    private const val PREFS = "weekly_photo_organizer"
+
+    fun isComplete(context: Context, weekKey: String): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("complete_$weekKey", false)
+
+    fun reset(context: Context, weekKey: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("complete_$weekKey", false)
+            .remove("pending_$weekKey")
+            .apply()
+    }
+
+    fun finish(context: Context, weekKey: String, pendingUris: Set<String>): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putStringSet("pending_$weekKey", pendingUris)
+            .putBoolean("complete_$weekKey", pendingUris.isEmpty())
+            .apply()
+        return pendingUris.isEmpty()
+    }
+
+    fun resolve(context: Context, weekKey: String, uris: Collection<String>): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val key = "pending_$weekKey"
+        val storedPending = prefs.getStringSet(key, null) ?: return false
+        if (prefs.getBoolean("complete_$weekKey", false)) return false
+        val pending = storedPending.toMutableSet()
+        val changed = pending.removeAll(uris.toSet())
+        val complete = changed && pending.isEmpty()
+        prefs.edit().putStringSet(key, pending).putBoolean("complete_$weekKey", complete).apply()
+        return complete
+    }
+}
+
 class MainActivity : ComponentActivity() {
     var widgetLaunch by mutableStateOf<Intent?>(null)
         private set
@@ -276,6 +323,11 @@ private fun AlbumCameraApp() {
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
     var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
     var organizeGameMode by rememberSaveable { mutableStateOf(false) }
+    var organizeWeeklyMode by rememberSaveable { mutableStateOf(false) }
+    val activeWeekKey = currentWeekKey()
+    var weeklyComplete by remember { mutableStateOf(WeeklyOrganizerStore.isComplete(context, activeWeekKey)) }
+    var showWeeklyCompleteDialog by remember { mutableStateOf(false) }
+    var weeklySessionStagedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var previewCategory by remember { mutableStateOf<Category?>(null) }
     var trashCategory by remember { mutableStateOf<Category?>(null) }
     var trashReturnScreen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
@@ -386,6 +438,7 @@ private fun AlbumCameraApp() {
         when (action) {
             is UndoableStage.Photos -> {
                 trash = trash.filterNot { item -> action.items.any { it.uri == item.uri } }
+                weeklySessionStagedUris = weeklySessionStagedUris - action.items.map { it.uri.toString() }.toSet()
                 if (action.origin == AppScreen.CATEGORY) {
                     previewCategory = categories.firstOrNull { it.name == action.categoryName } ?: previewCategory
                     restorePhotoViewerUri = action.previewUri
@@ -412,10 +465,19 @@ private fun AlbumCameraApp() {
         }
         Toast.makeText(context, "已撤回上一次暂存删除", Toast.LENGTH_SHORT).show()
     }
+    fun resolveWeeklyTrash(items: Collection<PhotoItem>) {
+        val uris = items.map { it.uri.toString() }
+        weeklySessionStagedUris = weeklySessionStagedUris - uris.toSet()
+        if (WeeklyOrganizerStore.resolve(context, activeWeekKey, uris)) {
+            weeklyComplete = true
+            showWeeklyCompleteDialog = true
+        }
+    }
     val deleteRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
             trash = trash.filterNot { item -> pendingSystemDelete.any { it.uri == item.uri } }
             recordDeleted(pendingSystemDelete.size, pendingSystemDelete.sumOf { it.sizeBytes })
+            resolveWeeklyTrash(pendingSystemDelete)
             Toast.makeText(context, "照片已删除", Toast.LENGTH_SHORT).show()
         }
         pendingSystemDelete = emptyList()
@@ -499,7 +561,10 @@ private fun AlbumCameraApp() {
         if (mediaChangeToken > 0) delay(300)
         refreshMediaCatalog()
         if (openOrganizerWhenLoaded && photoCatalog != null) {
-            organizePhotos = photoCatalog.orEmpty().filterNot { it.uri.toString() in reviewedPhotoKeys }
+            organizePhotos = photoCatalog.orEmpty()
+                .filter { !organizeWeeklyMode || it.isInWeek(activeWeekKey) }
+                .filterNot { it.uri.toString() in reviewedPhotoKeys }
+            if (organizeWeeklyMode && organizePhotos.isEmpty()) weeklyComplete = true
             screen = AppScreen.ORGANIZE
             loadingOrganize = false
             openOrganizerWhenLoaded = false
@@ -512,7 +577,7 @@ private fun AlbumCameraApp() {
         val hasMedia = photos.isNotEmpty() || loadedVideos.isNotEmpty()
         val allReviewed = photos.all { it.uri.toString() in reviewedPhotoKeys } &&
             loadedVideos.all { it.uri.toString() in reviewedVideoKeys }
-        if (hasMedia && allReviewed && !ReviewedStore.roundCompleteAnnounced(context)) {
+        if (hasMedia && allReviewed && !organizeWeeklyMode && !ReviewedStore.roundCompleteAnnounced(context)) {
             ReviewedStore.setRoundCompleteAnnounced(context, true)
             showRoundCompleteDialog = true
         }
@@ -542,7 +607,9 @@ private fun AlbumCameraApp() {
                     photoCatalog.orEmpty()
                 }
                     .onSuccess {
-                        organizePhotos = it.filterNot { photo -> photo.uri.toString() in reviewedPhotoKeys }
+                        organizePhotos = it.filter { photo -> !organizeWeeklyMode || photo.isInWeek(activeWeekKey) }
+                            .filterNot { photo -> photo.uri.toString() in reviewedPhotoKeys }
+                        if (organizeWeeklyMode && organizePhotos.isEmpty()) weeklyComplete = true
                         screen = AppScreen.ORGANIZE
                     }
                     .onFailure { Toast.makeText(context, "读取照片失败，请稍后重试", Toast.LENGTH_LONG).show() }
@@ -555,6 +622,7 @@ private fun AlbumCameraApp() {
     LaunchedEffect(pendingWidgetOrganizerAction) {
         when (pendingWidgetOrganizerAction) {
             OrganizerWidgetActions.PHOTOS, OrganizerWidgetActions.GAME -> {
+                organizeWeeklyMode = false
                 val gameMode = pendingWidgetOrganizerAction == OrganizerWidgetActions.GAME
                 organizeGameMode = gameMode
                 restorePhotoGroupUris = null
@@ -644,6 +712,7 @@ private fun AlbumCameraApp() {
             trashCount = trash.size,
             videoTrashCount = videoTrash.size,
             organizeLoading = loadingOrganize,
+            weeklyPhotoCount = photoCatalog.orEmpty().count { it.isInWeek(activeWeekKey) && it.uri.toString() !in reviewedPhotoKeys },
             onMore = { screen = AppScreen.MORE },
             onSelect = { category ->
                 selectedCategory = category.name
@@ -660,6 +729,7 @@ private fun AlbumCameraApp() {
             onShoot = { screen = AppScreen.HOME; cameraOpen = true },
             onShootCategory = { category -> selectedCategory = category.name; screen = AppScreen.HOME; cameraOpen = true },
             onOrganize = {
+                organizeWeeklyMode = false
                 restorePhotoGroupUris = null
                 if (loadingOrganize) {
                     Toast.makeText(context, "正在读取照片，请稍候", Toast.LENGTH_SHORT).show()
@@ -683,6 +753,47 @@ private fun AlbumCameraApp() {
                                 photoCatalog.orEmpty()
                             }.onSuccess {
                                 organizePhotos = it.filterNot { photo -> photo.uri.toString() in reviewedPhotoKeys }
+                                screen = AppScreen.ORGANIZE
+                            }.onFailure {
+                                Toast.makeText(context, "读取照片失败，请稍后重试", Toast.LENGTH_LONG).show()
+                            }
+                            loadingOrganize = false
+                        }
+                    }
+                }
+            },
+            onOrganizeWeek = {
+                organizeWeeklyMode = true
+                organizeGameMode = false
+                restorePhotoGroupUris = null
+                weeklyComplete = WeeklyOrganizerStore.isComplete(context, activeWeekKey)
+                weeklySessionStagedUris = emptySet()
+                if (weeklyComplete) {
+                    organizePhotos = emptyList()
+                    screen = AppScreen.ORGANIZE
+                } else if (loadingOrganize) {
+                    Toast.makeText(context, "正在读取照片，请稍候", Toast.LENGTH_SHORT).show()
+                } else if (ContextCompat.checkSelfPermission(context, photoPermission) != PackageManager.PERMISSION_GRANTED) {
+                    pendingOrganize = true
+                    photoPermissionLauncher.launch(photoPermission)
+                } else {
+                    val cachedPhotos = photoCatalog
+                    if (cachedPhotos != null && !mediaCatalogLoading) {
+                        organizePhotos = cachedPhotos.filter { it.isInWeek(activeWeekKey) && it.uri.toString() !in reviewedPhotoKeys }
+                        if (organizePhotos.isEmpty()) weeklyComplete = true
+                        screen = AppScreen.ORGANIZE
+                    } else if (mediaCatalogLoading) {
+                        openOrganizerWhenLoaded = true
+                        loadingOrganize = true
+                    } else {
+                        loadingOrganize = true
+                        screenScope.launch {
+                            runCatching {
+                                refreshMediaCatalog()
+                                photoCatalog.orEmpty()
+                            }.onSuccess { loaded ->
+                                organizePhotos = loaded.filter { it.isInWeek(activeWeekKey) && it.uri.toString() !in reviewedPhotoKeys }
+                                if (organizePhotos.isEmpty()) weeklyComplete = true
                                 screen = AppScreen.ORGANIZE
                             }.onFailure {
                                 Toast.makeText(context, "读取照片失败，请稍后重试", Toast.LENGTH_LONG).show()
@@ -753,6 +864,7 @@ private fun AlbumCameraApp() {
             onStageDelete = { photos, previewUri ->
                 undoableStages.add(UndoableStage.Photos(photos, markPhotosReviewed(photos), AppScreen.ORGANIZE, gameMode = false, previewUri = previewUri?.toString()))
                 trash = (trash + photos).distinctBy { it.uri }
+                if (organizeWeeklyMode) weeklySessionStagedUris = weeklySessionStagedUris + photos.map { it.uri.toString() }
             },
             onGameStageDelete = { photos, batch, previewUri ->
                 undoableStages.add(UndoableStage.Photos(
@@ -780,12 +892,36 @@ private fun AlbumCameraApp() {
                 screen = AppScreen.TRASH
             },
             trashCount = trash.size,
+            weeklyMode = organizeWeeklyMode,
+            weeklyComplete = weeklyComplete,
+            onRestartWeekly = {
+                WeeklyOrganizerStore.reset(context, activeWeekKey)
+                val remaining = photoCatalog.orEmpty().filter { photo ->
+                    photo.isInWeek(activeWeekKey) && photo.uri !in trashedPhotoUris
+                }
+                remaining.forEach { ReviewedStore.unmarkPhoto(context, it.uri) }
+                reviewedPhotoKeys = reviewedPhotoKeys - remaining.map { it.uri.toString() }.toSet()
+                weeklyComplete = false
+                weeklySessionStagedUris = emptySet()
+                organizePhotos = remaining
+            },
+            onWeeklyComplete = {
+                weeklyComplete = WeeklyOrganizerStore.finish(context, activeWeekKey, weeklySessionStagedUris)
+                if (weeklyComplete) showWeeklyCompleteDialog = true
+                weeklySessionStagedUris = emptySet()
+                trashCategory = null
+                trashReturnScreen = AppScreen.HOME
+                screen = AppScreen.TRASH
+            },
         )
         AppScreen.TRASH -> TrashScreen(
             photos = trashCategory?.let { category -> trash.filter { it.belongsTo(category) } } ?: trash,
             categoryName = trashCategory?.name,
             onBack = { screen = trashReturnScreen; trashCategory = null },
-            onRestore = { restored -> trash = trash.filterNot { item -> restored.any { it.uri == item.uri } } },
+            onRestore = { restored ->
+                trash = trash.filterNot { item -> restored.any { it.uri == item.uri } }
+                resolveWeeklyTrash(restored)
+            },
             onDelete = { deleted ->
                 val mediaPhotos = if (Build.VERSION.SDK_INT >= 30) deleted.filter { isMediaStorePhoto(context, it) } else emptyList()
                 val documentPhotos = deleted.filterNot { it in mediaPhotos }
@@ -793,6 +929,7 @@ private fun AlbumCameraApp() {
                 if (removedDocuments.isNotEmpty()) {
                     trash = trash.filterNot { item -> removedDocuments.any { it.uri == item.uri } }
                     recordDeleted(removedDocuments.size, removedDocuments.sumOf { it.sizeBytes })
+                    resolveWeeklyTrash(removedDocuments)
                 }
                 if (removedDocuments.size < documentPhotos.size) {
                     Toast.makeText(context, "部分文件无法删除，仍保留在暂存区", Toast.LENGTH_LONG).show()
@@ -1067,6 +1204,16 @@ private fun AlbumCameraApp() {
             },
         )
     }
+    if (showWeeklyCompleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showWeeklyCompleteDialog = false },
+            title = { Text("本周照片整理完成") },
+            text = { Text("恭喜你，已经整理好本周照片了。") },
+            confirmButton = {
+                TextButton(onClick = { showWeeklyCompleteDialog = false }) { Text("知道了") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -1076,6 +1223,7 @@ private fun HomeScreen(
     trashCount: Int,
     videoTrashCount: Int,
     organizeLoading: Boolean,
+    weeklyPhotoCount: Int,
     onMore: () -> Unit,
     onSelect: (Category) -> Unit,
     onAdd: () -> Unit,
@@ -1083,6 +1231,7 @@ private fun HomeScreen(
     onShoot: () -> Unit,
     onShootCategory: (Category) -> Unit,
     onOrganize: () -> Unit,
+    onOrganizeWeek: () -> Unit,
     onTrash: () -> Unit,
     onImport: () -> Unit,
     onVideos: () -> Unit,
@@ -1129,6 +1278,18 @@ private fun HomeScreen(
                                 }
                             }
                         }
+                    }
+                }
+                item {
+                    Button(
+                        onClick = onOrganizeWeek,
+                        enabled = !organizeLoading,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Moss),
+                    ) {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("  整理本周照片（$weeklyPhotoCount 张）")
                     }
                 }
                 item {
@@ -2121,10 +2282,14 @@ private fun OrganizePhotosScreen(
     onSeen: (Collection<PhotoItem>) -> Unit,
     onTrash: (List<PhotoItem>) -> Unit,
     trashCount: Int,
+    weeklyMode: Boolean,
+    weeklyComplete: Boolean,
+    onRestartWeekly: () -> Unit,
+    onWeeklyComplete: () -> Unit,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-    val sourcePhotos = remember(restoreVersion) { photos }
+    val sourcePhotos = remember(restoreVersion, photos) { photos }
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var selecting by remember { mutableStateOf(false) }
     val selectionBounds = remember { mutableStateMapOf<Uri, Rect>() }
@@ -2137,7 +2302,7 @@ private fun OrganizePhotosScreen(
     var selectedMonth by remember { mutableStateOf<String?>(null) }
     val count = countText.toIntOrNull()?.coerceIn(1, 500) ?: 20
     val restoredPhotos = initialGroupUris?.let { ids -> sourcePhotos.filter { it.uri.toString() in ids } }.orEmpty()
-    var batchPhotos by remember { mutableStateOf(if (initialGroupUris != null) restoredPhotos else sourcePhotos.shuffled().take(count)) }
+    var batchPhotos by remember { mutableStateOf(if (initialGroupUris != null) restoredPhotos else if (weeklyMode) sourcePhotos else sourcePhotos.shuffled().take(count)) }
     var visiblePhotos by remember { mutableStateOf(batchPhotos) }
     var processedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var restoredGroupPending by remember { mutableStateOf(initialGroupUris != null) }
@@ -2152,13 +2317,13 @@ private fun OrganizePhotosScreen(
     val monthOptions = remember(sourcePhotos) {
         sourcePhotos.mapNotNull { if (it.dateMillis > 0) SimpleDateFormat(MONTH_FORMAT, Locale.CHINA).format(Date(it.dateMillis)) else null }.distinct()
     }
-    LaunchedEffect(mode, countText, selectedMonth) {
+    LaunchedEffect(mode, countText, selectedMonth, weeklyMode, sourcePhotos) {
         if (restoredGroupPending) {
             restoredGroupPending = false
             return@LaunchedEffect
         }
         val available = sourcePhotos.filterNot { it.uri in processedUris }
-        val nextBatch = when (mode) {
+        val nextBatch = if (weeklyMode) available else when (mode) {
             MODE_RANDOM -> available.shuffled().take(count)
             MODE_ALL -> available
             else -> available.filter { item -> selectedMonth == null || (item.dateMillis > 0 && SimpleDateFormat(MONTH_FORMAT, Locale.CHINA).format(Date(item.dateMillis)) == selectedMonth) }
@@ -2178,6 +2343,23 @@ private fun OrganizePhotosScreen(
         }
     }
     BackHandler(onBack = onBack)
+    if (weeklyMode && (weeklyComplete || photos.isEmpty())) {
+        Scaffold(containerColor = Paper, topBar = {
+            Row(Modifier.fillMaxWidth().padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                Text("整理本周照片", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+        }) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Moss, modifier = Modifier.size(44.dp))
+                Text("本周没有待整理的照片", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp))
+                Button(onClick = onRestartWeekly, modifier = Modifier.padding(top = 20.dp), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink)) {
+                    Text("重新整理")
+                }
+            }
+        }
+        return
+    }
     // ORGANIZE_MODE_SWITCH
     if (gameMode) {
         PhotoDeleteGameScreen(
@@ -2201,12 +2383,14 @@ private fun OrganizePhotosScreen(
         Row(Modifier.fillMaxWidth().padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
 
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-            Column(Modifier.weight(1f)) { Text("整理照片", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Text("本次 ${photos.size} 张", style = MaterialTheme.typography.labelSmall, color = Muted) }
-            Box {
-                IconButton(onClick = { modeMenuExpanded = true }) { Icon(Icons.Filled.SwapHoriz, "鍒囨崲鏁寸悊妯″紡", tint = Moss) }
-                DropdownMenu(expanded = modeMenuExpanded, onDismissRequest = { modeMenuExpanded = false }) {
-                    DropdownMenuItem(text = { Text("普通整理") }, onClick = { modeMenuExpanded = false })
-                    DropdownMenuItem(text = { Text("游戏删照片") }, onClick = { onGameModeChange(true); modeMenuExpanded = false })
+            Column(Modifier.weight(1f)) { Text(if (weeklyMode) "整理本周照片" else "整理照片", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Text(if (weeklyMode) "本周 ${photos.size} 张" else "本次 ${photos.size} 张", style = MaterialTheme.typography.labelSmall, color = Muted) }
+            if (!weeklyMode) {
+                Box {
+                    IconButton(onClick = { modeMenuExpanded = true }) { Icon(Icons.Filled.SwapHoriz, "切换整理模式", tint = Moss) }
+                    DropdownMenu(expanded = modeMenuExpanded, onDismissRequest = { modeMenuExpanded = false }) {
+                        DropdownMenuItem(text = { Text("普通整理") }, onClick = { modeMenuExpanded = false })
+                        DropdownMenuItem(text = { Text("游戏删照片") }, onClick = { onGameModeChange(true); modeMenuExpanded = false })
+                    }
                 }
             }
             if (canUndo) IconButton(onClick = onUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = Moss) }
@@ -2231,18 +2415,20 @@ private fun OrganizePhotosScreen(
                     }
                 }
         ) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(MODE_RANDOM, MODE_MONTH, MODE_ALL).forEach { item ->
-                    TextButton(onClick = { mode = item }) { Text(item, color = if (mode == item) Moss else Muted, fontWeight = if (mode == item) FontWeight.Bold else FontWeight.Normal) }
+            if (!weeklyMode) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(MODE_RANDOM, MODE_MONTH, MODE_ALL).forEach { item ->
+                        TextButton(onClick = { mode = item }) { Text(item, color = if (mode == item) Moss else Muted, fontWeight = if (mode == item) FontWeight.Bold else FontWeight.Normal) }
+                    }
                 }
             }
-            if (mode == MODE_RANDOM) {
+            if (!weeklyMode && mode == MODE_RANDOM) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("本次整理", style = MaterialTheme.typography.bodySmall, color = Muted)
                     OutlinedTextField(value = countText, onValueChange = { countText = it.filter(Char::isDigit).take(3) }, singleLine = true, modifier = Modifier.padding(start = 8.dp).width(72.dp).height(50.dp))
                     Text("张", style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(start = 6.dp))
                 }
-            } else if (monthOptions.isNotEmpty()) {
+            } else if (!weeklyMode && monthOptions.isNotEmpty()) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(monthOptions) { month ->
                         TextButton(onClick = { selectedMonth = month }) { Text(month, color = if (selectedMonth == month) Moss else Muted, fontWeight = if (selectedMonth == month) FontWeight.Bold else FontWeight.Normal) }
@@ -2257,18 +2443,20 @@ private fun OrganizePhotosScreen(
                             Toast.makeText(context, "请先选择照片", Toast.LENGTH_SHORT).show()
                         } else {
                             val staged = visiblePhotos.filter { it.uri in selected }
+                            val finishedWeeklyBatch = weeklyMode && staged.size == visiblePhotos.size
                             processedUris = processedUris + staged.map { it.uri }
                             visiblePhotos = visiblePhotos.filterNot { it.uri in selected }
                             onStageDelete(staged, null)
                             selected = emptySet()
                             selecting = false
                             Toast.makeText(context, "已放入删除暂存区", Toast.LENGTH_SHORT).show()
+                            if (finishedWeeklyBatch) onWeeklyComplete()
                         }
                     }) { Icon(Icons.Filled.DeleteOutline, "暂存所选照片", tint = Moss) }
                 }
                 IconButton(onClick = { selecting = !selecting; selected = emptySet() }) { Icon(if (selecting) Icons.Filled.Close else Icons.Filled.CheckBox, if (selecting) "取消选择" else "选择照片", tint = Moss) }
             }
-            if (mode == MODE_RANDOM) {
+            if (!weeklyMode && mode == MODE_RANDOM) {
                 Button(
                     onClick = {
                         val nextBatch = sourcePhotos.filterNot { it.uri in processedUris }.shuffled().take(count)
@@ -2317,7 +2505,7 @@ private fun OrganizePhotosScreen(
                 onStageDelete(listOf(photo), photo.uri)
                 if (wasLast) {
                     viewerIndex = null
-                    onTrash(group)
+                        if (weeklyMode) onWeeklyComplete() else onTrash(group)
                 }
             },
             onKeep = { photo ->
@@ -2328,7 +2516,7 @@ private fun OrganizePhotosScreen(
                 onSeen(listOf(photo))
                 if (wasLast) {
                     viewerIndex = null
-                    onTrash(group)
+                        if (weeklyMode) onWeeklyComplete() else onTrash(group)
                 }
             },
             onSeen = { photo ->
@@ -2343,7 +2531,9 @@ private fun OrganizePhotosScreen(
                     visiblePhotos = visiblePhotos.filterNot { it.uri == photo.uri }
                     onSeen(listOf(photo))
                     viewerIndex = null
-                    if (wasLast && trashCount > 0) onTrash(group)
+                    if (wasLast) {
+                        if (weeklyMode) onWeeklyComplete() else if (trashCount > 0) onTrash(group)
+                    }
                 }
             },
             stagedCount = trashCount,
