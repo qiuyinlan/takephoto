@@ -2602,7 +2602,6 @@ private fun OrganizePhotosScreen(
                     processedUris = processedUris + photo.uri
                     visiblePhotos = visiblePhotos.filterNot { it.uri == photo.uri }
                     onSeen(listOf(photo))
-                    viewerIndex = null
                     if (wasLast) {
                         if (weeklyMode) onWeeklyComplete() else if (trashCount > 0) onTrash(group)
                     }
@@ -3102,7 +3101,7 @@ private fun VideoOrganizerScreen(
     onMove: (VideoItem, Category) -> VideoMoveResult,
 ) {
     val context = LocalContext.current
-    val sourceVideos = remember(videos) { videos }
+    val sourceVideos = remember { videos }
     var mode by rememberSaveable { mutableStateOf(MODE_RANDOM) }
     var countText by rememberSaveable { mutableStateOf("20") }
     var selectedMonth by remember { mutableStateOf<String?>(null) }
@@ -3111,6 +3110,16 @@ private fun VideoOrganizerScreen(
     var processedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var restoredGroupPending by remember { mutableStateOf(initialGroupUris != null) }
     var viewerUri by remember { mutableStateOf<Uri?>(null) }
+    fun advanceVideoGroup() {
+        val available = sourceVideos.filterNot { it.uri in processedUris }
+        val next = when (mode) {
+            MODE_RANDOM -> available.shuffled().take(countText.toIntOrNull()?.coerceIn(1, 500) ?: 20)
+            MODE_ALL -> available
+            else -> available.filter { video -> selectedMonth == null || (video.dateMillis > 0 && SimpleDateFormat(MONTH_FORMAT, Locale.CHINA).format(Date(video.dateMillis)) == selectedMonth) }
+        }
+        visibleVideos = next
+        viewerUri = next.firstOrNull()?.uri
+    }
     val count = countText.toIntOrNull()?.coerceIn(1, 500) ?: 20
     val monthOptions = remember(sourceVideos) {
         sourceVideos.mapNotNull { if (it.dateMillis > 0) SimpleDateFormat(MONTH_FORMAT, Locale.CHINA).format(Date(it.dateMillis)) else null }.distinct()
@@ -3147,8 +3156,7 @@ private fun VideoOrganizerScreen(
                 visibleVideos = visibleVideos.filterNot { it.uri == video.uri }
                 onStageDelete(video)
                 if (wasLast) {
-                    viewerUri = null
-                    onTrash(group)
+                    advanceVideoGroup()
                 }
             },
             onKeep = { video ->
@@ -3158,8 +3166,7 @@ private fun VideoOrganizerScreen(
                 visibleVideos = visibleVideos.filterNot { it.uri == video.uri }
                 onKeep(video)
                 if (wasLast) {
-                    viewerUri = null
-                    onTrash(group)
+                    advanceVideoGroup()
                 }
             },
             onMove = { video, target ->
@@ -3170,8 +3177,7 @@ private fun VideoOrganizerScreen(
                     processedUris = processedUris + video.uri
                     visibleVideos = visibleVideos.filterNot { it.uri == video.uri }
                     if (wasLast) {
-                        viewerUri = null
-                        if (stagedCount > 0) onTrash(group)
+                        advanceVideoGroup()
                     }
                 }
                 result
