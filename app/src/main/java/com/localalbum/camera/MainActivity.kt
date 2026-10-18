@@ -150,6 +150,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Job
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -464,7 +472,7 @@ private fun AlbumCameraApp() {
                 recordOrganized(-action.organizedAmount)
             }
         }
-        Toast.makeText(context, "已撤回上一次暂存删除", Toast.LENGTH_SHORT).show()
+        showActionFeedback(context, "已撤回上一次暂存删除")
     }
     fun resolveWeeklyTrash(items: Collection<PhotoItem>) {
         val uris = items.map { it.uri.toString() }
@@ -706,14 +714,29 @@ private fun AlbumCameraApp() {
     } else {
         val trashedPhotoUris = remember(trash) { trash.mapTo(HashSet()) { it.uri } }
         val trashedVideoUris = remember(videoTrash) { videoTrash.mapTo(HashSet()) { it.uri } }
-        when (screen) {
+        AnimatedContent(
+            targetState = screen,
+            transitionSpec = {
+                if (targetState == AppScreen.HOME) {
+                    (fadeIn(tween(180)) + slideInHorizontally(tween(200)) { -it / 5 }) togetherWith
+                        (fadeOut(tween(140)) + slideOutHorizontally(tween(180)) { it / 5 })
+                } else {
+                    (fadeIn(tween(180)) + slideInHorizontally(tween(200)) { it / 5 }) togetherWith
+                        (fadeOut(tween(140)) + slideOutHorizontally(tween(180)) { -it / 5 })
+                }
+            },
+            label = "main_screen_transition",
+        ) { targetScreen ->
+        when (targetScreen) {
         AppScreen.HOME -> HomeScreen(
             categories = categories,
             selectedCategory = selectedCategory,
             trashCount = trash.size,
             videoTrashCount = videoTrash.size,
             organizeLoading = loadingOrganize,
-            weeklyPhotoCount = photoCatalog.orEmpty().count { it.isInWeek(activeWeekKey) && it.uri.toString() !in reviewedPhotoKeys },
+            weeklyPhotoCount = remember(photoCatalog, activeWeekKey, reviewedPhotoKeys) {
+                photoCatalog.orEmpty().count { it.isInWeek(activeWeekKey) && it.uri.toString() !in reviewedPhotoKeys }
+            },
             onMore = { screen = AppScreen.MORE },
             onSelect = { category ->
                 selectedCategory = category.name
@@ -740,8 +763,14 @@ private fun AlbumCameraApp() {
                 } else {
                     val cachedPhotos = photoCatalog
                     if (cachedPhotos != null && !mediaCatalogLoading) {
-                        organizePhotos = cachedPhotos.filterNot { it.uri.toString() in reviewedPhotoKeys }
-                        screen = AppScreen.ORGANIZE
+                        loadingOrganize = true
+                        screenScope.launch {
+                            organizePhotos = withContext(Dispatchers.Default) {
+                                cachedPhotos.filterNot { it.uri.toString() in reviewedPhotoKeys }
+                            }
+                            screen = AppScreen.ORGANIZE
+                            loadingOrganize = false
+                        }
                     } else if (mediaCatalogLoading) {
                         openOrganizerWhenLoaded = true
                         loadingOrganize = true
@@ -780,9 +809,15 @@ private fun AlbumCameraApp() {
                 } else {
                     val cachedPhotos = photoCatalog
                     if (cachedPhotos != null && !mediaCatalogLoading) {
-                        organizePhotos = cachedPhotos.filter { it.isInWeek(activeWeekKey) && it.uri.toString() !in reviewedPhotoKeys }
-                        if (organizePhotos.isEmpty()) weeklyComplete = true
-                        screen = AppScreen.ORGANIZE
+                        loadingOrganize = true
+                        screenScope.launch {
+                            organizePhotos = withContext(Dispatchers.Default) {
+                                cachedPhotos.filter { it.isInWeek(activeWeekKey) && it.uri.toString() !in reviewedPhotoKeys }
+                            }
+                            if (organizePhotos.isEmpty()) weeklyComplete = true
+                            screen = AppScreen.ORGANIZE
+                            loadingOrganize = false
+                        }
                     } else if (mediaCatalogLoading) {
                         openOrganizerWhenLoaded = true
                         loadingOrganize = true
@@ -984,7 +1019,10 @@ private fun AlbumCameraApp() {
             },
             onStageDelete = { video -> undoableStages.add(UndoableStage.Video(video, if (markVideoReviewed(video)) 1 else 0, AppScreen.VIDEOS)); videoTrash = (videoTrash + video).distinctBy { it.uri } },
             onUndo = ::undoLastStage,
-            onKeep = ::markVideoReviewed,
+            onKeep = { video ->
+                markVideoReviewed(video)
+                showActionFeedback(context, "已保留，继续下一条")
+            },
             onMove = { video, target ->
                 val targetFolder = mediaStoreTarget(target)
                 val sourceVolume = runCatching { MediaStore.getVolumeName(video.uri) }.getOrNull()
@@ -1066,6 +1104,7 @@ private fun AlbumCameraApp() {
             },
         )
     }
+        }
     }
 
     if (showCreateDialog) {
@@ -1219,6 +1258,28 @@ private fun AlbumCameraApp() {
     }
 }
 
+private fun Modifier.pressFeedback(): Modifier = composed {
+    val pressed = remember { mutableStateOf(false) }
+    val scale = animateFloatAsState(if (pressed.value) 0.97f else 1f, tween(110), label = "press_scale")
+    pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            pressed.value = true
+            try {
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Final)
+                } while (event.changes.any { it.pressed })
+            } finally {
+                pressed.value = false
+            }
+        }
+    }.graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+}
+
+private fun showActionFeedback(context: Context, message: String) {
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+}
+
 @Composable
 private fun HomeScreen(
     categories: List<Category>,
@@ -1269,7 +1330,7 @@ private fun HomeScreen(
                 }
                 item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onOrganize, enabled = !organizeLoading, modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink)) {
+                        Button(onClick = onOrganize, enabled = !organizeLoading, modifier = Modifier.weight(1f).pressFeedback(), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink)) {
                             Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                             Text(if (organizeLoading) "  正在读取照片..." else "  整理照片")
                         }
@@ -1285,7 +1346,7 @@ private fun HomeScreen(
                 }
                 item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onVideos, modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Moss, contentColor = Color.White)) {
+                        Button(onClick = onVideos, modifier = Modifier.weight(1f).pressFeedback(), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Moss, contentColor = Color.White)) {
                             Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                             Text("  整理视频")
                         }
@@ -1303,7 +1364,7 @@ private fun HomeScreen(
                     Button(
                         onClick = onOrganizeWeek,
                         enabled = !organizeLoading,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().pressFeedback(),
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Moss),
                     ) {
@@ -1312,7 +1373,7 @@ private fun HomeScreen(
                     }
                 }
                 item {
-                    Button(onClick = onImport, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = Moss)) {
+                    Button(onClick = onImport, modifier = Modifier.fillMaxWidth().pressFeedback(), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = Moss)) {
                         Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Text("  导入一个/多个手机图片子文件夹")
                     }
@@ -1452,7 +1513,7 @@ private fun CategoryRow(category: Category, selected: Boolean, canDelete: Boolea
         onClick = onClick,
         color = if (selected) Mint else Color.White,
         shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().pressFeedback(),
     ) {
         Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Surface(color = if (selected) Color.White.copy(alpha = .78f) else Paper, shape = RoundedCornerShape(7.dp), modifier = Modifier.size(40.dp)) {
@@ -2225,13 +2286,13 @@ private fun PhotoViewerScreen(
                                 autoPlaying = false
                                 onClose()
                             }
-                        }, modifier = Modifier.width(80.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Ink)) {
+                        }, modifier = Modifier.width(80.dp).pressFeedback(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Ink)) {
                             Text("保留", maxLines = 1)
                         }
                         Button(onClick = {
                             autoPlaying = false
                             photos.getOrNull(pagerState.currentPage)?.let(onStageDelete)
-                        }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF343434), contentColor = Color.White)) {
+                        }, modifier = Modifier.weight(1f).pressFeedback(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF343434), contentColor = Color.White)) {
                             Icon(Icons.Filled.DeleteOutline, null)
                             Text("  暂存删除", maxLines = 1, softWrap = false)
                         }
