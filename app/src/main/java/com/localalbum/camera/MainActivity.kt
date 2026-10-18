@@ -2,8 +2,12 @@ package com.localalbum.camera
 
 import android.Manifest
 import android.content.ContentValues
+import android.content.ComponentName
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -183,7 +187,7 @@ private val Mint = Color(0xFFE4F0E8)
 private val Paper = Color(0xFFF5F7F4)
 private val Muted = Color(0xFF707A74)
 
-private data class Category(val name: String, val folderUri: String? = null)
+internal data class Category(val name: String, val folderUri: String? = null)
 private data class ImportFolder(val name: String, val uri: Uri, val imageCount: Int)
 private data class PhotoItem(val uri: Uri, val name: String, val sourceKey: String? = null, val dateMillis: Long = 0L, val sizeBytes: Long = 0L)
 private data class VideoItem(val uri: Uri, val name: String, val durationMillis: Long, val dateMillis: Long, val sizeBytes: Long = 0L, val sourceKey: String? = null)
@@ -198,10 +202,17 @@ private data class MediaStorage(
 
 private sealed interface UndoableStage {
     val organizedAmount: Int
-    data class Photos(val items: List<PhotoItem>, val reviewedItems: List<PhotoItem>) : UndoableStage {
+    val origin: AppScreen
+    data class Photos(
+        val items: List<PhotoItem>,
+        val reviewedItems: List<PhotoItem>,
+        override val origin: AppScreen,
+        val categoryName: String? = null,
+        val gameMode: Boolean = false,
+    ) : UndoableStage {
         override val organizedAmount: Int = reviewedItems.size
     }
-    data class Video(val item: VideoItem, override val organizedAmount: Int) : UndoableStage
+    data class Video(val item: VideoItem, override val organizedAmount: Int, override val origin: AppScreen) : UndoableStage
 }
 
 private fun PhotoItem.belongsTo(category: Category): Boolean =
@@ -215,8 +226,14 @@ private const val MODE_ALL = "\u5168\u90e8\u6574\u7406"
 private const val MONTH_FORMAT = "yyyy\u5e74MM\u6708"
 
 class MainActivity : ComponentActivity() {
+    var widgetLaunch by mutableStateOf<Intent?>(null)
+        private set
+
+    fun consumeWidgetLaunch(): Intent? = widgetLaunch.also { widgetLaunch = null }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        widgetLaunch = intent
         window.statusBarColor = android.graphics.Color.rgb(245, 247, 244)
         window.navigationBarColor = android.graphics.Color.rgb(245, 247, 244)
         window.decorView.systemUiVisibility =
@@ -235,6 +252,12 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        widgetLaunch = intent
+    }
 }
 
 @Composable
@@ -244,8 +267,11 @@ private fun AlbumCameraApp() {
     var categories by remember { mutableStateOf(CategoryStore.load(context)) }
     var selectedCategory by rememberSaveable { mutableStateOf(categories.firstOrNull()?.name ?: "日常") }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var cameraChoiceCategory by remember { mutableStateOf<Category?>(null) }
+    var cameraAppOptions by remember { mutableStateOf<List<ResolveInfo>>(emptyList()) }
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
     var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
+    var organizeGameMode by rememberSaveable { mutableStateOf(false) }
     var previewCategory by remember { mutableStateOf<Category?>(null) }
     var trashCategory by remember { mutableStateOf<Category?>(null) }
     var trashReturnScreen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
@@ -278,6 +304,31 @@ private fun AlbumCameraApp() {
     var pendingVideoDelete by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var pendingVideoMove by remember { mutableStateOf<PendingVideoMove?>(null) }
     val undoableStages = remember { mutableStateListOf<UndoableStage>() }
+    val activity = context as? MainActivity
+    LaunchedEffect(activity?.widgetLaunch) {
+        val launch = activity?.consumeWidgetLaunch() ?: return@LaunchedEffect
+        if (launch.getStringExtra(CategoryCaptureWidget.ACTION_EXTRA) == CategoryCaptureWidget.ACTION_CAPTURE) {
+            val requestedName = launch.getStringExtra(CategoryCaptureWidget.CATEGORY_EXTRA)
+            val category = categories.firstOrNull { it.name == requestedName } ?: categories.firstOrNull()
+            if (category != null) {
+                val intent = Intent("android.media.action.IMAGE_CAPTURE")
+                cameraAppOptions = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                cameraChoiceCategory = category
+            }
+        }
+    }
+    var externalCaptureOutput by remember { mutableStateOf<Uri?>(null) }
+    val externalCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val output = externalCaptureOutput
+        if (result.resultCode != android.app.Activity.RESULT_OK && output != null) {
+            runCatching {
+                if (DocumentsContract.isDocumentUri(context, output)) DocumentsContract.deleteDocument(context.contentResolver, output)
+                else context.contentResolver.delete(output, null, null)
+            }
+        }
+        externalCaptureOutput = null
+        mediaChangeToken++
+    }
     var pendingVideoReview by remember { mutableStateOf(false) }
     fun recordOrganized(amount: Int) {
         if (amount != 0) {
@@ -313,9 +364,16 @@ private fun AlbumCameraApp() {
     }
     fun undoLastStage() {
         val action = undoableStages.removeLastOrNull() ?: return
+        screen = action.origin
         when (action) {
             is UndoableStage.Photos -> {
-                trash = (trash + action.items).distinctBy { it.uri }
+                trash = trash.filterNot { item -> action.items.any { it.uri == item.uri } }
+                if (action.origin == AppScreen.CATEGORY) {
+                    previewCategory = categories.firstOrNull { it.name == action.categoryName } ?: previewCategory
+                } else if (action.origin == AppScreen.ORGANIZE) {
+                    restorePhotoGroupUris = action.items.map { it.uri.toString() }
+                    organizeGameMode = action.gameMode
+                }
                 if (action.reviewedItems.isNotEmpty()) {
                     action.reviewedItems.forEach { ReviewedStore.unmarkPhoto(context, it.uri) }
                     reviewedPhotoKeys = reviewedPhotoKeys - action.reviewedItems.map { it.uri.toString() }.toSet()
@@ -324,8 +382,11 @@ private fun AlbumCameraApp() {
             }
             is UndoableStage.Video -> {
                 videoTrash = videoTrash.filterNot { it.uri == action.item.uri }
-                ReviewedStore.unmarkVideo(context, action.item.uri)
-                reviewedVideoKeys = reviewedVideoKeys - action.item.uri.toString()
+                restoreVideoGroupUris = listOf(action.item.uri.toString())
+                if (action.organizedAmount > 0) {
+                    ReviewedStore.unmarkVideo(context, action.item.uri)
+                    reviewedVideoKeys = reviewedVideoKeys - action.item.uri.toString()
+                }
                 recordOrganized(-action.organizedAmount)
             }
         }
@@ -602,7 +663,7 @@ private fun AlbumCameraApp() {
                 onUndo = ::undoLastStage,
                 onBack = { screen = AppScreen.HOME },
                 onShoot = { selectedCategory = category.name; screen = AppScreen.HOME; cameraOpen = true },
-                onStageDelete = { photos -> undoableStages.add(UndoableStage.Photos(photos, emptyList())); trash = (trash + photos).distinctBy { it.uri } },
+                onStageDelete = { photos -> undoableStages.add(UndoableStage.Photos(photos, emptyList(), AppScreen.CATEGORY, category.name)); trash = (trash + photos).distinctBy { it.uri } },
                 onTrash = { trashCategory = category; trashReturnScreen = AppScreen.CATEGORY; screen = AppScreen.TRASH },
             )
         }
@@ -614,9 +675,11 @@ private fun AlbumCameraApp() {
             categories = categories,
             initialGroupUris = restorePhotoGroupUris,
             onBack = { restorePhotoGroupUris = null; screen = AppScreen.HOME },
-            onStageDelete = { photos -> undoableStages.add(UndoableStage.Photos(photos, markPhotosReviewed(photos))); trash = (trash + photos).distinctBy { it.uri } },
+            onStageDelete = { photos -> undoableStages.add(UndoableStage.Photos(photos, markPhotosReviewed(photos), AppScreen.ORGANIZE, gameMode = organizeGameMode)); trash = (trash + photos).distinctBy { it.uri } },
             onUndo = ::undoLastStage,
             canUndo = undoableStages.isNotEmpty(),
+            gameMode = organizeGameMode,
+            onGameModeChange = { organizeGameMode = it },
             onSeen = ::markPhotosReviewed,
             onTrash = { group ->
                 restorePhotoGroupUris = group.map { it.uri.toString() }
@@ -687,7 +750,7 @@ private fun AlbumCameraApp() {
                 trashReturnScreen = AppScreen.VIDEOS
                 screen = AppScreen.VIDEO_TRASH
             },
-            onStageDelete = { video -> undoableStages.add(UndoableStage.Video(video, if (markVideoReviewed(video)) 1 else 0)); videoTrash = (videoTrash + video).distinctBy { it.uri } },
+            onStageDelete = { video -> undoableStages.add(UndoableStage.Video(video, if (markVideoReviewed(video)) 1 else 0, AppScreen.VIDEOS)); videoTrash = (videoTrash + video).distinctBy { it.uri } },
             onUndo = ::undoLastStage,
             onKeep = ::markVideoReviewed,
             onMove = { video, target ->
@@ -786,6 +849,53 @@ private fun AlbumCameraApp() {
                 showCreateDialog = false
             },
             onPickFolder = { name -> pendingCategoryName = name; folderPicker.launch(null) },
+        )
+    }
+    cameraChoiceCategory?.let { category ->
+        val cameraOptions = cameraAppOptions.distinctBy { "${it.activityInfo.packageName}/${it.activityInfo.name}" }
+        AlertDialog(
+            onDismissRequest = { cameraChoiceCategory = null },
+            title = { Text(context.getString(R.string.camera_choice_title)) },
+            text = {
+                Column {
+                    TextButton(
+                        onClick = {
+                            selectedCategory = category.name
+                            screen = AppScreen.HOME
+                            cameraOpen = true
+                            cameraChoiceCategory = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(context.getString(R.string.camera_choice_internal)) }
+                    cameraOptions.forEach { option ->
+                        TextButton(
+                            onClick = {
+                                val output = createExternalCameraOutput(context, category)
+                                if (output == null) {
+                                    Toast.makeText(context, "无法为此分类准备照片保存位置", Toast.LENGTH_LONG).show()
+                                } else {
+                                    val info = option.activityInfo
+                                    val capture = Intent("android.media.action.IMAGE_CAPTURE").apply {
+                                        component = ComponentName(info.packageName, info.name)
+                                        putExtra(MediaStore.EXTRA_OUTPUT, output)
+                                        clipData = ClipData.newRawUri("photo", output)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                                    }
+                                    externalCaptureOutput = output
+                                    cameraChoiceCategory = null
+                                    runCatching { externalCameraLauncher.launch(capture) }.onFailure {
+                                        externalCaptureOutput = null
+                                        deleteExternalCameraOutput(context, output)
+                                        Toast.makeText(context, "无法打开所选相机", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(option.loadLabel(context.packageManager).toString()) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { cameraChoiceCategory = null }) { Text(context.getString(R.string.camera_choice_cancel)) } },
         )
     }
     pendingDeleteCategory?.let { category ->
@@ -1283,7 +1393,33 @@ private fun takePhoto(context: Context, imageCapture: ImageCapture?, category: C
     })
 }
 
-private object CategoryStore {
+private fun createExternalCameraOutput(context: Context, category: Category): Uri? = runCatching {
+    val filename = "${SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())}.jpg"
+    if (category.folderUri != null) {
+        DocumentsContract.createDocument(
+            context.contentResolver,
+            Uri.parse(category.folderUri),
+            "image/jpeg",
+            filename,
+        )
+    } else {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/${category.name}")
+        }
+        context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+    }
+}.getOrNull()
+
+private fun deleteExternalCameraOutput(context: Context, uri: Uri) {
+    runCatching {
+        if (DocumentsContract.isDocumentUri(context, uri)) DocumentsContract.deleteDocument(context.contentResolver, uri)
+        else context.contentResolver.delete(uri, null, null)
+    }
+}
+
+internal object CategoryStore {
     private const val PREFS = "categories"
     private const val KEY_NAMES = "names"
 
@@ -1295,6 +1431,7 @@ private object CategoryStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putStringSet(KEY_NAMES, categories.map { it.name + (it.folderUri?.let { u -> "|$u" } ?: "") }.toSet())
             .apply()
+        CategoryCaptureWidget.updateAll(context)
     }
 }
 
@@ -1831,6 +1968,8 @@ private fun OrganizePhotosScreen(
     onStageDelete: (List<PhotoItem>) -> Unit,
     canUndo: Boolean,
     onUndo: () -> Unit,
+    gameMode: Boolean,
+    onGameModeChange: (Boolean) -> Unit,
     onSeen: (Collection<PhotoItem>) -> Unit,
     onTrash: (List<PhotoItem>) -> Unit,
     trashCount: Int,
@@ -1844,7 +1983,6 @@ private fun OrganizePhotosScreen(
     var selectionGridOrigin by remember { mutableStateOf(Offset.Zero) }
     var viewerIndex by remember { mutableStateOf<Int?>(null) }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
-    var gameMode by rememberSaveable { mutableStateOf(false) }
     var modeMenuExpanded by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(MODE_RANDOM) }
     var countText by remember { mutableStateOf("20") }
@@ -1887,7 +2025,7 @@ private fun OrganizePhotosScreen(
             onStageDelete = onStageDelete,
             onSeen = onSeen,
             onTrash = onTrash,
-            onExitGame = { gameMode = false },
+            onExitGame = { onGameModeChange(false) },
         )
         return
     }
@@ -1900,7 +2038,7 @@ private fun OrganizePhotosScreen(
                 IconButton(onClick = { modeMenuExpanded = true }) { Icon(Icons.Filled.SwapHoriz, "鍒囨崲鏁寸悊妯″紡", tint = Moss) }
                 DropdownMenu(expanded = modeMenuExpanded, onDismissRequest = { modeMenuExpanded = false }) {
                     DropdownMenuItem(text = { Text("普通整理") }, onClick = { modeMenuExpanded = false })
-                    DropdownMenuItem(text = { Text("游戏删照片") }, onClick = { gameMode = true; modeMenuExpanded = false })
+                    DropdownMenuItem(text = { Text("游戏删照片") }, onClick = { onGameModeChange(true); modeMenuExpanded = false })
                 }
             }
             if (canUndo) IconButton(onClick = onUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = Moss) }
