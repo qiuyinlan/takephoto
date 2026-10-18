@@ -217,6 +217,12 @@ private data class MediaStorage(
     val videoBytes: Long = 0L,
 )
 
+private fun <T> List<T>.orderedByUris(uris: List<String>?, uriOf: (T) -> Uri): List<T> {
+    if (uris == null) return emptyList()
+    val byUri = associateBy { uriOf(it).toString() }
+    return uris.mapNotNull(byUri::get)
+}
+
 private sealed interface UndoableStage {
     val organizedAmount: Int
     val origin: AppScreen
@@ -237,10 +243,15 @@ private sealed interface UndoableStage {
     ) : UndoableStage {
         override val organizedAmount: Int = reviewedItems.size
     }
-    data class Video(val item: VideoItem, override val organizedAmount: Int, override val origin: AppScreen) : UndoableStage {
+    data class Video(
+        val item: VideoItem,
+        override val organizedAmount: Int,
+        override val origin: AppScreen,
+        val staged: Boolean = true,
+        override val groupUris: List<String>? = null,
+        override val previewUri: String? = null,
+    ) : UndoableStage {
         override val gameMode: Boolean = false
-        override val groupUris: List<String>? = null
-        override val previewUri: String? = null
         override val previewWasOpen: Boolean = false
     }
 }
@@ -361,11 +372,16 @@ private fun AlbumCameraApp() {
     var restorePhotoPreviewOpen by remember { mutableStateOf(false) }
     var undoRestoreVersion by remember { mutableStateOf(0) }
     var restoreVideoGroupUris by remember { mutableStateOf<List<String>?>(null) }
+    var restoreVideoViewerUri by remember { mutableStateOf<String?>(null) }
+    var organizeSessionGroupUris by remember { mutableStateOf<List<String>?>(null) }
+    var organizeGameSessionGroupUris by remember { mutableStateOf<List<String>?>(null) }
+    var videoSessionGroupUris by remember { mutableStateOf<List<String>?>(null) }
     var organizePhotos by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var trash by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var videoTrash by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var organizedCount by remember { mutableStateOf(StatsStore.organized(context)) }
+    var organizedTodayCount by remember { mutableStateOf(StatsStore.organizedToday(context)) }
     var deletedCount by remember { mutableStateOf(StatsStore.deleted(context)) }
     var clearedBytes by remember { mutableStateOf(StatsStore.deletedBytes(context)) }
     var reviewedPhotoKeys by remember { mutableStateOf(ReviewedStore.photos(context)) }
@@ -429,6 +445,7 @@ private fun AlbumCameraApp() {
         if (amount != 0) {
             StatsStore.addOrganized(context, amount)
             organizedCount = (organizedCount + amount).coerceAtLeast(0)
+            organizedTodayCount = (organizedTodayCount + amount).coerceAtLeast(0)
         }
     }
     fun recordDeleted(amount: Int, bytes: Long = 0L) {
@@ -469,6 +486,8 @@ private fun AlbumCameraApp() {
                     restorePhotoViewerUri = action.previewUri
                 } else if (action.origin == AppScreen.ORGANIZE) {
                     restorePhotoGroupUris = action.groupUris ?: action.items.map { it.uri.toString() }
+                    if (action.gameMode) organizeGameSessionGroupUris = restorePhotoGroupUris
+                    else organizeSessionGroupUris = restorePhotoGroupUris
                     restorePhotoViewerUri = action.previewUri
                     organizeGameMode = action.gameMode
                     restorePhotoPreviewOpen = action.previewWasOpen
@@ -480,8 +499,10 @@ private fun AlbumCameraApp() {
                 recordOrganized(-action.organizedAmount)
             }
             is UndoableStage.Video -> {
-                videoTrash = videoTrash.filterNot { it.uri == action.item.uri }
-                restoreVideoGroupUris = listOf(action.item.uri.toString())
+                if (action.staged) videoTrash = videoTrash.filterNot { it.uri == action.item.uri }
+                restoreVideoGroupUris = action.groupUris ?: listOf(action.item.uri.toString())
+                videoSessionGroupUris = restoreVideoGroupUris
+                restoreVideoViewerUri = action.previewUri
                 if (action.organizedAmount > 0) {
                     ReviewedStore.unmarkVideo(context, action.item.uri)
                     reviewedVideoKeys = reviewedVideoKeys - action.item.uri.toString()
@@ -489,8 +510,20 @@ private fun AlbumCameraApp() {
                 recordOrganized(-action.organizedAmount)
             }
         }
-        if (action is UndoableStage.Photos && action.origin == AppScreen.ORGANIZE) undoRestoreVersion++
+        if (action.origin == AppScreen.ORGANIZE || action.origin == AppScreen.VIDEOS) undoRestoreVersion++
         showActionFeedback(context, "已撤回上一次暂存删除")
+    }
+    fun clearUndoSession() {
+        undoableStages.clear()
+        restorePhotoGroupUris = null
+        restorePhotoViewerUri = null
+        restorePhotoPreviewOpen = false
+    }
+    fun invalidateUndoFor(items: Collection<PhotoItem>) {
+        val uris = items.mapTo(HashSet()) { it.uri }
+        undoableStages.removeAll { action ->
+            action is UndoableStage.Photos && action.items.any { it.uri in uris }
+        }
     }
     fun resolveWeeklyTrash(items: Collection<PhotoItem>) {
         val uris = items.map { it.uri.toString() }
@@ -502,6 +535,7 @@ private fun AlbumCameraApp() {
     }
     val deleteRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
+            invalidateUndoFor(pendingSystemDelete)
             trash = trash.filterNot { item -> pendingSystemDelete.any { it.uri == item.uri } }
             recordDeleted(pendingSystemDelete.size, pendingSystemDelete.sumOf { it.sizeBytes })
             resolveWeeklyTrash(pendingSystemDelete)
@@ -511,6 +545,8 @@ private fun AlbumCameraApp() {
     }
     val videoDeleteRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val deletedUris = pendingVideoDelete.mapTo(HashSet()) { it.uri }
+            undoableStages.removeAll { action -> action is UndoableStage.Video && action.item.uri in deletedUris }
             videos = videos.filterNot { item -> pendingVideoDelete.any { it.uri == item.uri } }
             videoTrash = videoTrash.filterNot { item -> pendingVideoDelete.any { it.uri == item.uri } }
             recordDeleted(pendingVideoDelete.size, pendingVideoDelete.sumOf { it.sizeBytes })
@@ -588,10 +624,11 @@ private fun AlbumCameraApp() {
         if (mediaChangeToken > 0) delay(300)
         refreshMediaCatalog()
         if (openOrganizerWhenLoaded && photoCatalog != null) {
-            organizePhotos = photoCatalog.orEmpty()
+            val loaded = photoCatalog.orEmpty()
                 .filter { !organizeWeeklyMode || it.isInWeek(activeWeekKey) }
                 .filterNot { it.uri.toString() in reviewedPhotoKeys }
-            if (organizeWeeklyMode && organizePhotos.isEmpty()) weeklyComplete = true
+            organizePhotos = loaded
+            if (organizeWeeklyMode) weeklyComplete = loaded.isEmpty()
             screen = AppScreen.ORGANIZE
             loadingOrganize = false
             openOrganizerWhenLoaded = false
@@ -634,9 +671,10 @@ private fun AlbumCameraApp() {
                     photoCatalog.orEmpty()
                 }
                     .onSuccess {
-                        organizePhotos = it.filter { photo -> !organizeWeeklyMode || photo.isInWeek(activeWeekKey) }
+                        val loaded = it.filter { photo -> !organizeWeeklyMode || photo.isInWeek(activeWeekKey) }
                             .filterNot { photo -> photo.uri.toString() in reviewedPhotoKeys }
-                        if (organizeWeeklyMode && organizePhotos.isEmpty()) weeklyComplete = true
+                        organizePhotos = loaded
+                        if (organizeWeeklyMode) weeklyComplete = loaded.isEmpty()
                         screen = AppScreen.ORGANIZE
                     }
                     .onFailure { Toast.makeText(context, "读取照片失败，请稍后重试", Toast.LENGTH_LONG).show() }
@@ -811,15 +849,14 @@ private fun AlbumCameraApp() {
                 }
             },
             onOrganizeWeek = {
+                clearUndoSession()
                 organizeWeeklyMode = true
                 organizeGameMode = false
                 restorePhotoGroupUris = null
-                weeklyComplete = WeeklyOrganizerStore.isComplete(context, activeWeekKey)
+                organizeSessionGroupUris = null
+                weeklyComplete = false
                 weeklySessionStagedUris = emptySet()
-                if (weeklyComplete) {
-                    organizePhotos = emptyList()
-                    screen = AppScreen.ORGANIZE
-                } else if (loadingOrganize) {
+                if (loadingOrganize) {
                     Toast.makeText(context, "正在读取照片，请稍候", Toast.LENGTH_SHORT).show()
                 } else if (ContextCompat.checkSelfPermission(context, photoPermission) != PackageManager.PERMISSION_GRANTED) {
                     pendingOrganize = true
@@ -829,10 +866,11 @@ private fun AlbumCameraApp() {
                     if (cachedPhotos != null && !mediaCatalogLoading) {
                         loadingOrganize = true
                         screenScope.launch {
-                            organizePhotos = withContext(Dispatchers.Default) {
+                            val loaded = withContext(Dispatchers.Default) {
                                 cachedPhotos.filter { it.isInWeek(activeWeekKey) && it.uri.toString() !in reviewedPhotoKeys }
                             }
-                            if (organizePhotos.isEmpty()) weeklyComplete = true
+                            organizePhotos = loaded
+                            weeklyComplete = loaded.isEmpty()
                             screen = AppScreen.ORGANIZE
                             loadingOrganize = false
                         }
@@ -846,8 +884,9 @@ private fun AlbumCameraApp() {
                                 refreshMediaCatalog()
                                 photoCatalog.orEmpty()
                             }.onSuccess { loaded ->
-                                organizePhotos = loaded.filter { it.isInWeek(activeWeekKey) && it.uri.toString() !in reviewedPhotoKeys }
-                                if (organizePhotos.isEmpty()) weeklyComplete = true
+                                val weeklyPhotos = loaded.filter { it.isInWeek(activeWeekKey) && it.uri.toString() !in reviewedPhotoKeys }
+                                organizePhotos = weeklyPhotos
+                                weeklyComplete = weeklyPhotos.isEmpty()
                                 screen = AppScreen.ORGANIZE
                             }.onFailure {
                                 Toast.makeText(context, "读取照片失败，请稍后重试", Toast.LENGTH_LONG).show()
@@ -903,7 +942,7 @@ private fun AlbumCameraApp() {
                     trash = (trash + photos).distinctBy { it.uri }
                 },
                 restoreViewerUri = restorePhotoViewerUri,
-                onRestoreViewerHandled = { restorePhotoViewerUri = null; restorePhotoPreviewOpen = false },
+            onRestoreViewerHandled = { restorePhotoGroupUris = null; restorePhotoViewerUri = null; restorePhotoPreviewOpen = false },
                 onTrash = { trashCategory = category; trashReturnScreen = AppScreen.CATEGORY; screen = AppScreen.TRASH },
             )
         }
@@ -913,9 +952,11 @@ private fun AlbumCameraApp() {
                     (photo.uri.toString() !in reviewedPhotoKeys || restorePhotoGroupUris?.contains(photo.uri.toString()) == true)
             },
             categories = categories,
-            initialGroupUris = restorePhotoGroupUris,
-            onBack = { restorePhotoGroupUris = null; screen = AppScreen.HOME },
+            initialGroupUris = restorePhotoGroupUris ?: organizeSessionGroupUris,
+            gameSessionGroupUris = organizeGameSessionGroupUris,
+            onBack = { screen = AppScreen.HOME },
             onStageDelete = { photos, previewUri, previewWasOpen, group ->
+                organizeSessionGroupUris = group.map { it.uri.toString() }
                 undoableStages.add(UndoableStage.Photos(
                     photos,
                     markPhotosReviewed(photos),
@@ -929,6 +970,9 @@ private fun AlbumCameraApp() {
                 if (organizeWeeklyMode) weeklySessionStagedUris = weeklySessionStagedUris + photos.map { it.uri.toString() }
             },
             onKeepPhoto = { photo, group, previewWasOpen ->
+                val groupUris = group.map { it.uri.toString() }
+                if (organizeGameMode) organizeGameSessionGroupUris = groupUris
+                else organizeSessionGroupUris = groupUris
                 undoableStages.add(UndoableStage.Photos(
                     items = listOf(photo),
                     reviewedItems = markPhotosReviewed(listOf(photo)),
@@ -941,6 +985,7 @@ private fun AlbumCameraApp() {
                 ))
             },
             onGameStageDelete = { photos, batch, previewUri, previewWasOpen ->
+                organizeGameSessionGroupUris = batch.map { it.uri.toString() }
                 undoableStages.add(UndoableStage.Photos(
                     photos,
                     markPhotosReviewed(photos),
@@ -956,9 +1001,14 @@ private fun AlbumCameraApp() {
             canUndo = undoableStages.isNotEmpty(),
             gameMode = organizeGameMode,
             onGameModeChange = { organizeGameMode = it },
+            onGroupChanged = { group ->
+                val uris = group.map { it.uri.toString() }
+                if (organizeGameMode) organizeGameSessionGroupUris = uris
+                else organizeSessionGroupUris = uris
+            },
             restoreVersion = undoRestoreVersion,
             restoreViewerUri = restorePhotoViewerUri,
-            onRestoreViewerHandled = { restorePhotoViewerUri = null; restorePhotoPreviewOpen = false },
+            onRestoreViewerHandled = { restorePhotoGroupUris = null; restorePhotoViewerUri = null; restorePhotoPreviewOpen = false },
             onSeen = ::markPhotosReviewed,
             onTrash = { group ->
                 restorePhotoGroupUris = group.map { it.uri.toString() }
@@ -1022,7 +1072,11 @@ private fun AlbumCameraApp() {
                 }
                 reviewedPhotoKeys = reviewedPhotoKeys - unreviewedUris
                 matchingActions.asReversed().firstOrNull { it.value.origin == AppScreen.ORGANIZE }?.let { indexed ->
-                    restorePhotoGroupUris = (indexed.value as UndoableStage.Photos).groupUris
+                    val action = indexed.value as UndoableStage.Photos
+                    restorePhotoGroupUris = action.groupUris
+                    organizeGameMode = action.gameMode
+                    if (action.gameMode) organizeGameSessionGroupUris = restorePhotoGroupUris
+                    else organizeSessionGroupUris = restorePhotoGroupUris
                 }
                 if (trashReturnScreen == AppScreen.ORGANIZE && restorePhotoGroupUris == null) {
                     restorePhotoGroupUris = restored.map { it.uri.toString() }
@@ -1039,6 +1093,7 @@ private fun AlbumCameraApp() {
                 val documentPhotos = deleted.filterNot { it in mediaPhotos }
                 val removedDocuments = documentPhotos.filter { deletePhoto(context, it) }
                 if (removedDocuments.isNotEmpty()) {
+                    invalidateUndoFor(removedDocuments)
                     trash = trash.filterNot { item -> removedDocuments.any { it.uri == item.uri } }
                     recordDeleted(removedDocuments.size, removedDocuments.sumOf { it.sizeBytes })
                     resolveWeeklyTrash(removedDocuments)
@@ -1081,7 +1136,7 @@ private fun AlbumCameraApp() {
                     (item.uri.toString() !in reviewedVideoKeys || restoreVideoGroupUris?.contains(item.uri.toString()) == true)
             },
             categories = categories,
-            initialGroupUris = restoreVideoGroupUris,
+            initialGroupUris = restoreVideoGroupUris ?: videoSessionGroupUris,
             stagedCount = videoTrash.size,
             canUndo = undoableStages.isNotEmpty(),
             onBack = { restoreVideoGroupUris = null; screen = AppScreen.HOME },
@@ -1091,10 +1146,19 @@ private fun AlbumCameraApp() {
                 trashReturnScreen = AppScreen.VIDEOS
                 screen = AppScreen.VIDEO_TRASH
             },
-            onStageDelete = { video -> undoableStages.add(UndoableStage.Video(video, if (markVideoReviewed(video)) 1 else 0, AppScreen.VIDEOS)); videoTrash = (videoTrash + video).distinctBy { it.uri } },
+            onStageDelete = { video, group ->
+                videoSessionGroupUris = group.map { it.uri.toString() }
+                undoableStages.add(UndoableStage.Video(video, if (markVideoReviewed(video)) 1 else 0, AppScreen.VIDEOS, staged = true, groupUris = group.map { it.uri.toString() }, previewUri = video.uri.toString()))
+                videoTrash = (videoTrash + video).distinctBy { it.uri }
+            },
             onUndo = ::undoLastStage,
-            onKeep = { video ->
-                markVideoReviewed(video)
+            restoreVersion = undoRestoreVersion,
+            restoreViewerUri = restoreVideoViewerUri,
+            onRestoreViewerHandled = { restoreVideoGroupUris = null; restoreVideoViewerUri = null },
+            onGroupChanged = { group -> videoSessionGroupUris = group.map { it.uri.toString() } },
+            onKeep = { video, group ->
+                videoSessionGroupUris = group.map { it.uri.toString() }
+                undoableStages.add(UndoableStage.Video(video, if (markVideoReviewed(video)) 1 else 0, AppScreen.VIDEOS, staged = false, groupUris = group.map { it.uri.toString() }, previewUri = video.uri.toString()))
                 showActionFeedback(context, "已保留，继续下一条")
             },
             onMove = { video, target ->
@@ -1157,7 +1221,26 @@ private fun AlbumCameraApp() {
         AppScreen.VIDEO_TRASH -> VideoTrashScreen(
             videos = videoTrash,
             onBack = { screen = trashReturnScreen },
-            onRestore = { restored -> videoTrash = videoTrash.filterNot { item -> restored.any { it.uri == item.uri } } },
+            onRestore = { restored ->
+                videoTrash = videoTrash.filterNot { item -> restored.any { it.uri == item.uri } }
+                val restoredUris = restored.mapTo(HashSet()) { it.uri }
+                val matchingActions = undoableStages.withIndex().filter { (_, action) ->
+                    action is UndoableStage.Video && action.item.uri in restoredUris
+                }
+                matchingActions.forEach { indexed ->
+                    val action = indexed.value as UndoableStage.Video
+                    if (action.organizedAmount > 0) {
+                        ReviewedStore.unmarkVideo(context, action.item.uri)
+                        reviewedVideoKeys = reviewedVideoKeys - action.item.uri.toString()
+                        recordOrganized(-action.organizedAmount)
+                    }
+                    undoableStages.remove(action)
+                    restoreVideoGroupUris = action.groupUris
+                    videoSessionGroupUris = action.groupUris
+                }
+                restoreVideoViewerUri = null
+                screen = trashReturnScreen
+            },
             onDelete = { deleted ->
                 if (Build.VERSION.SDK_INT >= 30 && deleted.isNotEmpty()) {
                     runCatching {
@@ -1170,6 +1253,8 @@ private fun AlbumCameraApp() {
                     }
                 } else {
                     val removed = deleted.filter { runCatching { context.contentResolver.delete(it.uri, null, null) > 0 }.getOrDefault(false) }
+                    val removedUris = removed.mapTo(HashSet()) { it.uri }
+                    undoableStages.removeAll { action -> action is UndoableStage.Video && action.item.uri in removedUris }
                     videos = videos.filterNot { item -> removed.any { it.uri == item.uri } }
                     videoTrash = videoTrash.filterNot { item -> removed.any { it.uri == item.uri } }
                     recordDeleted(removed.size, removed.sumOf { it.sizeBytes })
@@ -1863,6 +1948,8 @@ private object StatsStore {
     private const val ORGANIZED = "organized_count"
     private const val DELETED = "deleted_count"
     private const val DELETED_BYTES = "deleted_bytes"
+    private const val TODAY_KEY = "organized_today"
+    private const val TODAY_DATE_KEY = "organized_today_date"
 
     fun organized(context: Context): Int = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(ORGANIZED, 0)
 
@@ -1872,7 +1959,18 @@ private object StatsStore {
 
     fun addOrganized(context: Context, amount: Int) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        prefs.edit().putInt(ORGANIZED, (prefs.getInt(ORGANIZED, 0) + amount).coerceAtLeast(0)).apply()
+        val today = LocalDate.now().toString()
+        val todayCount = if (prefs.getString(TODAY_DATE_KEY, null) == today) prefs.getInt(TODAY_KEY, 0) else 0
+        prefs.edit()
+            .putInt(ORGANIZED, (prefs.getInt(ORGANIZED, 0) + amount).coerceAtLeast(0))
+            .putInt(TODAY_KEY, (todayCount + amount).coerceAtLeast(0))
+            .putString(TODAY_DATE_KEY, today)
+            .apply()
+    }
+
+    fun organizedToday(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return if (prefs.getString(TODAY_DATE_KEY, null) == LocalDate.now().toString()) prefs.getInt(TODAY_KEY, 0) else 0
     }
 
     fun addDeleted(context: Context, amount: Int) {
@@ -1997,11 +2095,12 @@ private fun CategoryPhotosScreen(
                 } else if (selected.isEmpty()) {
                     Toast.makeText(context, "请先选择照片", Toast.LENGTH_SHORT).show()
                 } else {
+                    val group = photos
                     val removed = photos.filter { it.uri in selected }
                     photos = photos.filterNot { it.uri in selected }
                     selected = emptySet()
                     selecting = false
-                    onStageDelete(removed, null, false, photos)
+                    onStageDelete(removed, null, false, group)
                     Toast.makeText(context, "已放入删除暂存区", Toast.LENGTH_SHORT).show()
                 }
             }) {
@@ -2062,8 +2161,9 @@ private fun CategoryPhotosScreen(
             onClose = { viewerIndex = null },
             onOpenTrash = { viewerIndex = null; onTrash() },
             onStageDelete = { photo, previewWasOpen ->
+                val group = photos
                 photos = photos.filterNot { it.uri == photo.uri }
-                onStageDelete(listOf(photo), photo.uri, previewWasOpen, photos)
+                onStageDelete(listOf(photo), photo.uri, previewWasOpen, group)
                 Toast.makeText(context, "已放入删除暂存区", Toast.LENGTH_SHORT).show()
             },
             onMove = { photo, target ->
@@ -2244,6 +2344,10 @@ private fun PhotoViewerScreen(
     val trashFlight = remember { Animatable(0f) }
     var pendingPhotoMove by remember { mutableStateOf<Pair<PhotoItem, Category>?>(null) }
     val latestOnMove = rememberUpdatedState(onMove)
+    LaunchedEffect(initialIndex, photos.size) {
+        val targetPage = initialIndex.coerceIn(0, photos.lastIndex)
+        if (pagerState.currentPage != targetPage) pagerState.scrollToPage(targetPage)
+    }
     val photoMoveRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         val move = pendingPhotoMove
         pendingPhotoMove = null
@@ -2593,6 +2697,7 @@ private fun OrganizePhotosScreen(
     photos: List<PhotoItem>,
     categories: List<Category>,
     initialGroupUris: List<String>?,
+    gameSessionGroupUris: List<String>?,
     onBack: () -> Unit,
     onStageDelete: (List<PhotoItem>, Uri?, Boolean, List<PhotoItem>) -> Unit,
     onKeepPhoto: (PhotoItem, List<PhotoItem>, Boolean) -> Unit,
@@ -2613,11 +2718,12 @@ private fun OrganizePhotosScreen(
     onRestartWeekly: () -> Unit,
     onWeeklyComplete: () -> Unit,
     restorePreviewOpen: Boolean,
+    onGroupChanged: (List<PhotoItem>) -> Unit,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val organizeScope = rememberCoroutineScope()
-    val sourcePhotos = remember(restoreVersion, inputVersion) { photos }
+    val sourcePhotos = remember(restoreVersion, inputVersion, photos) { photos }
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var selecting by remember { mutableStateOf(false) }
     val selectionBounds = remember { mutableStateMapOf<Uri, Rect>() }
@@ -2629,16 +2735,17 @@ private fun OrganizePhotosScreen(
     var countText by remember { mutableStateOf("20") }
     var selectedMonth by remember { mutableStateOf<String?>(null) }
     val count = countText.toIntOrNull()?.coerceIn(1, 500) ?: 20
-    val restoredPhotos = initialGroupUris?.let { ids -> sourcePhotos.filter { it.uri.toString() in ids } }.orEmpty()
+    val restoredPhotos = sourcePhotos.orderedByUris(initialGroupUris) { it.uri }
     var batchPhotos by remember { mutableStateOf(if (initialGroupUris != null) restoredPhotos else if (weeklyMode) sourcePhotos else sourcePhotos.shuffled().take(count)) }
     var visiblePhotos by remember { mutableStateOf(batchPhotos) }
     var processedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var restoredGroupPending by remember { mutableStateOf(initialGroupUris != null) }
     var restoredPreviewPending by remember { mutableStateOf(false) }
     var restoreAnimationUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
-    LaunchedEffect(restoreVersion, initialGroupUris, sourcePhotos) {
+    LaunchedEffect(visiblePhotos) { onGroupChanged(visiblePhotos) }
+    LaunchedEffect(restoreVersion) {
         if (restoreVersion == 0 || initialGroupUris == null) return@LaunchedEffect
-        val restored = sourcePhotos.filter { it.uri.toString() in initialGroupUris }
+        val restored = sourcePhotos.orderedByUris(initialGroupUris) { it.uri }
         val restoredUris = restored.mapTo(HashSet()) { it.uri }
         batchPhotos = restored
         visiblePhotos = restored
@@ -2713,13 +2820,16 @@ private fun OrganizePhotosScreen(
             onBack = onBack,
             onStageDelete = onGameStageDelete,
             onKeepPhoto = onKeepPhoto,
-            initialBatchUris = initialGroupUris,
+            initialBatchUris = if (weeklyMode) null else gameSessionGroupUris,
             restoreVersion = restoreVersion,
             restoreViewerUri = restoreViewerUri,
             onRestoreViewerHandled = onRestoreViewerHandled,
             onSeen = onSeen,
             onTrash = onTrash,
             onExitGame = { onGameModeChange(false) },
+            onGroupChanged = onGroupChanged,
+            organizedTodayCount = StatsStore.organizedToday(context),
+            onHome = { onBack() },
         )
         return
     }
@@ -2820,11 +2930,12 @@ private fun OrganizePhotosScreen(
                         if (selected.isEmpty()) {
                             Toast.makeText(context, "请先选择照片", Toast.LENGTH_SHORT).show()
                         } else {
+                            val group = visiblePhotos
                             val staged = visiblePhotos.filter { it.uri in selected }
                             val finishedWeeklyBatch = weeklyMode && staged.size == visiblePhotos.size
                             processedUris = processedUris + staged.map { it.uri }
                             visiblePhotos = visiblePhotos.filterNot { it.uri in selected }
-                            onStageDelete(staged, null, false, visiblePhotos)
+                            onStageDelete(staged, null, false, group)
                             selected = emptySet()
                             selecting = false
                             Toast.makeText(context, "已放入删除暂存区", Toast.LENGTH_SHORT).show()
@@ -2963,18 +3074,23 @@ private fun PhotoDeleteGameScreen(
     onSeen: (Collection<PhotoItem>) -> Unit,
     onTrash: (List<PhotoItem>) -> Unit,
     onExitGame: () -> Unit,
+    onGroupChanged: (List<PhotoItem>) -> Unit,
+    organizedTodayCount: Int,
+    onHome: () -> Unit,
 ) {
     val context = LocalContext.current
     val gameScope = rememberCoroutineScope()
     var modeMenuExpanded by remember { mutableStateOf(false) }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var roundSize by rememberSaveable { mutableStateOf(6) }
-    val restoredBatch = initialBatchUris?.let { ids -> photos.filter { it.uri.toString() in ids } }.orEmpty()
+    val restoredBatch = photos.orderedByUris(initialBatchUris) { it.uri }
     val restoredBatchUris = remember(restoredBatch) { restoredBatch.mapTo(HashSet()) { it.uri } }
-    var remaining by remember(photos, initialBatchUris, restoreVersion) {
+    // Keep the current game round stable when the parent removes a reviewed photo.
+    // Re-keying this state by `photos` reshuffles the round after every keep/delete.
+    var remaining by remember {
         mutableStateOf(if (initialBatchUris == null) photos else photos.filterNot { it.uri in restoredBatchUris })
     }
-    var batch by remember(photos, roundSize, initialBatchUris, restoreVersion) {
+    var batch by remember {
         mutableStateOf(if (initialBatchUris == null) remaining.shuffled().take(roundSize) else restoredBatch)
     }
     val cardBounds = remember { mutableStateMapOf<Uri, Rect>() }
@@ -2983,18 +3099,24 @@ private fun PhotoDeleteGameScreen(
     var gameRootOrigin by remember { mutableStateOf(Offset.Zero) }
     var comboCount by remember { mutableStateOf(0) }
     var comboToken by remember { mutableStateOf(0) }
+    var roundReviewedCount by remember { mutableStateOf(0) }
     val flyingPhotos = remember { mutableStateMapOf<Uri, Triple<PhotoItem, Rect, Offset>>() }
     var cutDirection by remember { mutableStateOf(Offset(1f, -1f)) }
     var restoreAnimationUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
-    LaunchedEffect(restoreVersion, photos, initialBatchUris) {
+    LaunchedEffect(batch) { onGroupChanged(batch) }
+    LaunchedEffect(restoreVersion) {
         if (restoreVersion == 0 || initialBatchUris == null) return@LaunchedEffect
         batch = restoredBatch
         remaining = photos.filterNot { it.uri in restoredBatchUris }
         restoreAnimationUris = restoredBatchUris
+        roundReviewedCount = 0
         if (restoreViewerUri != null) {
             val index = restoredBatch.indexOfFirst { it.uri.toString() == restoreViewerUri }
             if (index >= 0) previewIndex = index
         }
+    }
+    LaunchedEffect(roundSize) {
+        if (initialBatchUris == null) batch = remaining.shuffled().take(roundSize)
     }
     LaunchedEffect(restoreViewerUri, batch) {
         val uri = restoreViewerUri ?: return@LaunchedEffect
@@ -3017,6 +3139,7 @@ private fun PhotoDeleteGameScreen(
         val stagedUris = staged.mapTo(mutableSetOf()) { it.uri }
         remaining = remaining.filterNot { it.uri in stagedUris }
         batch = batch.filterNot { it.uri in stagedUris }
+        roundReviewedCount += staged.size
         onStageDelete(staged, originalBatch, previewUri, previewWasOpen)
     }
     val latestBatch = rememberUpdatedState(batch)
@@ -3028,6 +3151,7 @@ private fun PhotoDeleteGameScreen(
         onKeepPhoto(photo, batch, previewWasOpen)
         remaining = remaining.filterNot { it.uri == photo.uri }
         batch = batch.filterNot { it.uri == photo.uri }
+        roundReviewedCount += 1
     }
 
     fun move(photo: PhotoItem, target: Category) {
@@ -3115,42 +3239,39 @@ BackHandler(onBack = onBack)
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("本轮 ${batch.size} 张", color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                if (batch.isEmpty() && remaining.isNotEmpty()) {
-                    Button(
-                        onClick = { batch = remaining.shuffled().take(roundSize) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    ) { Text("下一组", maxLines = 1) }
-                } else {
-                    listOf(4, 6, 8).forEach { size ->
-                        TextButton(onClick = { roundSize = size }) {
-                            Text("${size}张", color = if (roundSize == size) Color(0xFFFFC107) else Color.White.copy(alpha = .7f), fontWeight = if (roundSize == size) FontWeight.Bold else FontWeight.Normal)
-                        }
+                listOf(4, 6, 8).forEach { size ->
+                    TextButton(onClick = { roundSize = size }) {
+                        Text("${size}张", color = if (roundSize == size) Color(0xFFFFC107) else Color.White.copy(alpha = .7f), fontWeight = if (roundSize == size) FontWeight.Bold else FontWeight.Normal)
                     }
                 }
             }
+            Button(
+                onClick = { batch = remaining.shuffled().take(roundSize) },
+                enabled = remaining.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp).height(40.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            ) { Text("下一组", maxLines = 1) }
             if (batch.isEmpty()) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text(
-                        if (remaining.isEmpty()) "这一轮已经整理完成" else "本组完成，准备好继续了吗？",
+                        "本组已整理 $roundReviewedCount 张",
                         color = Color.White,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        if (remaining.isEmpty()) "没有更多待整理的照片" else "还有 ${remaining.size} 张照片待整理",
+                        "今天已整理 $organizedTodayCount 张",
                         color = Color.White.copy(alpha = .68f),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 7.dp),
                     )
-                    if (remaining.isNotEmpty()) {
-                        Button(
-                            onClick = { batch = remaining.shuffled().take(roundSize) },
-                            modifier = Modifier.padding(top = 16.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink),
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                        ) { Text("下一组", maxLines = 1) }
-                    }
+                    Button(
+                        onClick = onHome,
+                        modifier = Modifier.padding(top = 16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                    ) { Text("回首页", maxLines = 1) }
                     if (stagedCount > 0) TextButton(onClick = { onTrash(batch) }) { Text("\u67e5\u770b\u5220\u9664\u6682\u5b58\u533a", color = Color(0xFFFFC107)) }
                 }
             } else {
@@ -3537,23 +3658,40 @@ private fun VideoOrganizerScreen(
     initialGroupUris: List<String>?,
     stagedCount: Int,
     canUndo: Boolean,
+    restoreVersion: Int,
     onBack: () -> Unit,
     onTrash: (List<VideoItem>) -> Unit,
     onUndo: () -> Unit,
-    onStageDelete: (VideoItem) -> Unit,
-    onKeep: (VideoItem) -> Unit,
+    onGroupChanged: (List<VideoItem>) -> Unit,
+    restoreViewerUri: String?,
+    onRestoreViewerHandled: () -> Unit,
+    onStageDelete: (VideoItem, List<VideoItem>) -> Unit,
+    onKeep: (VideoItem, List<VideoItem>) -> Unit,
     onMove: (VideoItem, Category) -> VideoMoveResult,
 ) {
     val context = LocalContext.current
-    val sourceVideos = remember { videos }
+    val sourceVideos = remember(initialGroupUris, videos) { videos }
     var mode by rememberSaveable { mutableStateOf(MODE_RANDOM) }
     var countText by rememberSaveable { mutableStateOf("20") }
     var selectedMonth by remember { mutableStateOf<String?>(null) }
-    val restoredVideos = initialGroupUris?.let { ids -> sourceVideos.filter { it.uri.toString() in ids } }.orEmpty()
+    val restoredVideos = sourceVideos.orderedByUris(initialGroupUris) { it.uri }
     var visibleVideos by remember { mutableStateOf(if (initialGroupUris != null) restoredVideos else sourceVideos.shuffled().take(20)) }
     var processedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var restoredGroupPending by remember { mutableStateOf(initialGroupUris != null) }
     var viewerUri by remember { mutableStateOf<Uri?>(null) }
+    LaunchedEffect(visibleVideos) { onGroupChanged(visibleVideos) }
+    LaunchedEffect(restoreVersion) {
+        if (restoreVersion == 0 || initialGroupUris == null) return@LaunchedEffect
+        visibleVideos = restoredVideos
+        processedUris = processedUris - restoredVideos.map { it.uri }.toSet()
+    }
+    LaunchedEffect(restoreViewerUri, visibleVideos) {
+        val uri = restoreViewerUri ?: return@LaunchedEffect
+        if (visibleVideos.any { it.uri.toString() == uri }) {
+            viewerUri = Uri.parse(uri)
+            onRestoreViewerHandled()
+        }
+    }
     fun advanceVideoGroup() {
         val available = sourceVideos.filterNot { it.uri in processedUris }
         val next = when (mode) {
@@ -3593,20 +3731,21 @@ private fun VideoOrganizerScreen(
             onBack = { viewerUri = null },
             onTrash = { viewerUri = null; onTrash(visibleVideos) },
             onUndo = onUndo,
-            onStageDelete = { video ->
+            onStageDelete = { video, group ->
                 val currentIndex = visibleVideos.indexOfFirst { it.uri == video.uri }
                 val nextVideo = visibleVideos.getOrNull(currentIndex + 1)
                 processedUris = processedUris + video.uri
                 visibleVideos = visibleVideos.filterNot { it.uri == video.uri }
-                onStageDelete(video)
+                onStageDelete(video, group)
                 viewerUri = nextVideo?.uri
             },
             onKeep = { video ->
+                val group = visibleVideos
                 val currentIndex = visibleVideos.indexOfFirst { it.uri == video.uri }
                 val nextVideo = visibleVideos.getOrNull(currentIndex + 1)
                 processedUris = processedUris + video.uri
                 visibleVideos = visibleVideos.filterNot { it.uri == video.uri }
-                onKeep(video)
+                onKeep(video, group)
                 viewerUri = nextVideo?.uri
             },
             onMove = { video, target ->
@@ -3727,7 +3866,7 @@ private fun VideoReviewScreen(
     onBack: () -> Unit,
     onTrash: () -> Unit,
     onUndo: () -> Unit,
-    onStageDelete: (VideoItem) -> Unit,
+    onStageDelete: (VideoItem, List<VideoItem>) -> Unit,
     onKeep: (VideoItem) -> Unit,
     onMove: (VideoItem, Category) -> VideoMoveResult,
 ) {
@@ -4072,8 +4211,8 @@ private fun VideoReviewScreen(
                         Button(onClick = {
                             val video = currentVideo ?: return@Button
                             val nextVideo = videos.getOrNull(currentIndex + 1) ?: videos.getOrNull(currentIndex - 1)
-                            if (nextVideo == null) onStageDelete(video)
-                            else swipeScope.launch { slideToVideo(nextVideo) { onStageDelete(video) } }
+                            if (nextVideo == null) onStageDelete(video, videos)
+                            else swipeScope.launch { slideToVideo(nextVideo) { onStageDelete(video, videos) } }
                         }, modifier = Modifier.weight(1f).pressFeedback(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF343434), contentColor = Color.White)) {
                             Icon(Icons.Filled.DeleteOutline, null)
                             Text("  暂存删除")
