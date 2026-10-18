@@ -28,7 +28,7 @@ internal object CategoryCaptureWidget {
             ?: categories.firstOrNull()?.name
             ?: context.getString(R.string.widget_default_category)
         val views = RemoteViews(context.packageName, R.layout.category_capture_widget)
-        views.setImageViewResource(R.id.widget_icon, R.drawable.ic_category_camera)
+        views.setImageViewResource(R.id.widget_icon, R.mipmap.ic_launcher)
         views.setTextViewText(R.id.widget_title, context.getString(R.string.widget_category_name))
         views.setTextViewText(R.id.widget_category_action, context.getString(R.string.widget_action_label, categoryName))
         val intent = Intent(context, MainActivity::class.java).apply {

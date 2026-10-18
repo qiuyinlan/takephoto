@@ -209,6 +209,8 @@ private sealed interface UndoableStage {
         override val origin: AppScreen,
         val categoryName: String? = null,
         val gameMode: Boolean = false,
+        val gameBatchUris: List<String>? = null,
+        val previewUri: String? = null,
     ) : UndoableStage {
         override val organizedAmount: Int = reviewedItems.size
     }
@@ -276,6 +278,8 @@ private fun AlbumCameraApp() {
     var trashCategory by remember { mutableStateOf<Category?>(null) }
     var trashReturnScreen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
     var restorePhotoGroupUris by remember { mutableStateOf<List<String>?>(null) }
+    var restorePhotoViewerUri by remember { mutableStateOf<String?>(null) }
+    var undoRestoreVersion by remember { mutableStateOf(0) }
     var restoreVideoGroupUris by remember { mutableStateOf<List<String>?>(null) }
     var organizePhotos by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var trash by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
@@ -365,13 +369,16 @@ private fun AlbumCameraApp() {
     fun undoLastStage() {
         val action = undoableStages.removeLastOrNull() ?: return
         screen = action.origin
+        undoRestoreVersion++
         when (action) {
             is UndoableStage.Photos -> {
                 trash = trash.filterNot { item -> action.items.any { it.uri == item.uri } }
                 if (action.origin == AppScreen.CATEGORY) {
                     previewCategory = categories.firstOrNull { it.name == action.categoryName } ?: previewCategory
+                    restorePhotoViewerUri = action.previewUri
                 } else if (action.origin == AppScreen.ORGANIZE) {
-                    restorePhotoGroupUris = action.items.map { it.uri.toString() }
+                    restorePhotoGroupUris = action.gameBatchUris ?: action.items.map { it.uri.toString() }
+                    restorePhotoViewerUri = action.previewUri
                     organizeGameMode = action.gameMode
                 }
                 if (action.reviewedItems.isNotEmpty()) {
@@ -663,7 +670,12 @@ private fun AlbumCameraApp() {
                 onUndo = ::undoLastStage,
                 onBack = { screen = AppScreen.HOME },
                 onShoot = { selectedCategory = category.name; screen = AppScreen.HOME; cameraOpen = true },
-                onStageDelete = { photos -> undoableStages.add(UndoableStage.Photos(photos, emptyList(), AppScreen.CATEGORY, category.name)); trash = (trash + photos).distinctBy { it.uri } },
+                onStageDelete = { photos, previewUri ->
+                    undoableStages.add(UndoableStage.Photos(photos, emptyList(), AppScreen.CATEGORY, category.name, previewUri = previewUri?.toString()))
+                    trash = (trash + photos).distinctBy { it.uri }
+                },
+                restoreViewerUri = restorePhotoViewerUri,
+                onRestoreViewerHandled = { restorePhotoViewerUri = null },
                 onTrash = { trashCategory = category; trashReturnScreen = AppScreen.CATEGORY; screen = AppScreen.TRASH },
             )
         }
@@ -675,11 +687,28 @@ private fun AlbumCameraApp() {
             categories = categories,
             initialGroupUris = restorePhotoGroupUris,
             onBack = { restorePhotoGroupUris = null; screen = AppScreen.HOME },
-            onStageDelete = { photos -> undoableStages.add(UndoableStage.Photos(photos, markPhotosReviewed(photos), AppScreen.ORGANIZE, gameMode = organizeGameMode)); trash = (trash + photos).distinctBy { it.uri } },
+            onStageDelete = { photos, previewUri ->
+                undoableStages.add(UndoableStage.Photos(photos, markPhotosReviewed(photos), AppScreen.ORGANIZE, gameMode = false, previewUri = previewUri?.toString()))
+                trash = (trash + photos).distinctBy { it.uri }
+            },
+            onGameStageDelete = { photos, batch, previewUri ->
+                undoableStages.add(UndoableStage.Photos(
+                    photos,
+                    markPhotosReviewed(photos),
+                    AppScreen.ORGANIZE,
+                    gameMode = true,
+                    gameBatchUris = batch.map { it.uri.toString() },
+                    previewUri = previewUri?.toString(),
+                ))
+                trash = (trash + photos).distinctBy { it.uri }
+            },
             onUndo = ::undoLastStage,
             canUndo = undoableStages.isNotEmpty(),
             gameMode = organizeGameMode,
             onGameModeChange = { organizeGameMode = it },
+            restoreVersion = undoRestoreVersion,
+            restoreViewerUri = restorePhotoViewerUri,
+            onRestoreViewerHandled = { restorePhotoViewerUri = null },
             onSeen = ::markPhotosReviewed,
             onTrash = { group ->
                 restorePhotoGroupUris = group.map { it.uri.toString() }
@@ -1518,7 +1547,19 @@ private object ReviewedStore {
 }
 
 @Composable
-private fun CategoryPhotosScreen(category: Category, categories: List<Category>, stagedPhotos: List<PhotoItem>, canUndo: Boolean, onUndo: () -> Unit, onBack: () -> Unit, onShoot: () -> Unit, onStageDelete: (List<PhotoItem>) -> Unit, onTrash: () -> Unit) {
+private fun CategoryPhotosScreen(
+    category: Category,
+    categories: List<Category>,
+    stagedPhotos: List<PhotoItem>,
+    canUndo: Boolean,
+    onUndo: () -> Unit,
+    onBack: () -> Unit,
+    onShoot: () -> Unit,
+    onStageDelete: (List<PhotoItem>, Uri?) -> Unit,
+    restoreViewerUri: String?,
+    onRestoreViewerHandled: () -> Unit,
+    onTrash: () -> Unit,
+) {
     val context = LocalContext.current
     var photos by remember(category) { mutableStateOf(emptyList<PhotoItem>()) }
     var loadingPhotos by remember(category) { mutableStateOf(true) }
@@ -1534,6 +1575,14 @@ private fun CategoryPhotosScreen(category: Category, categories: List<Category>,
         val loaded = withContext(Dispatchers.IO) { queryPhotos(context, category) }
         photos = loaded.filterNot { it.uri in stagedPhotoUris }
         loadingPhotos = false
+    }
+    LaunchedEffect(restoreViewerUri, photos) {
+        val uri = restoreViewerUri ?: return@LaunchedEffect
+        val index = photos.indexOfFirst { it.uri.toString() == uri }
+        if (index >= 0) {
+            viewerIndex = index
+            onRestoreViewerHandled()
+        }
     }
     BackHandler(onBack = onBack)
     Scaffold(containerColor = Paper, topBar = {
@@ -1554,7 +1603,7 @@ private fun CategoryPhotosScreen(category: Category, categories: List<Category>,
                     photos = photos.filterNot { it.uri in selected }
                     selected = emptySet()
                     selecting = false
-                    onStageDelete(removed)
+                    onStageDelete(removed, null)
                     Toast.makeText(context, "已放入删除暂存区", Toast.LENGTH_SHORT).show()
                 }
             }) {
@@ -1603,7 +1652,7 @@ private fun CategoryPhotosScreen(category: Category, categories: List<Category>,
             onOpenTrash = { viewerIndex = null; onTrash() },
             onStageDelete = { photo ->
                 photos = photos.filterNot { it.uri == photo.uri }
-                onStageDelete(listOf(photo))
+                onStageDelete(listOf(photo), photo.uri)
                 Toast.makeText(context, "已放入删除暂存区", Toast.LENGTH_SHORT).show()
             },
             onMove = { photo, target ->
@@ -1965,18 +2014,22 @@ private fun OrganizePhotosScreen(
     categories: List<Category>,
     initialGroupUris: List<String>?,
     onBack: () -> Unit,
-    onStageDelete: (List<PhotoItem>) -> Unit,
+    onStageDelete: (List<PhotoItem>, Uri?) -> Unit,
+    onGameStageDelete: (List<PhotoItem>, List<PhotoItem>, Uri?) -> Unit,
     canUndo: Boolean,
     onUndo: () -> Unit,
     gameMode: Boolean,
     onGameModeChange: (Boolean) -> Unit,
+    restoreVersion: Int,
+    restoreViewerUri: String?,
+    onRestoreViewerHandled: () -> Unit,
     onSeen: (Collection<PhotoItem>) -> Unit,
     onTrash: (List<PhotoItem>) -> Unit,
     trashCount: Int,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-    val sourcePhotos = remember { photos }
+    val sourcePhotos = remember(restoreVersion) { photos }
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var selecting by remember { mutableStateOf(false) }
     val selectionBounds = remember { mutableStateMapOf<Uri, Rect>() }
@@ -1993,6 +2046,14 @@ private fun OrganizePhotosScreen(
     var visiblePhotos by remember { mutableStateOf(batchPhotos) }
     var processedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var restoredGroupPending by remember { mutableStateOf(initialGroupUris != null) }
+    LaunchedEffect(restoreVersion, initialGroupUris, sourcePhotos) {
+        if (restoreVersion == 0 || initialGroupUris == null) return@LaunchedEffect
+        val restored = sourcePhotos.filter { it.uri.toString() in initialGroupUris }
+        val restoredUris = restored.mapTo(HashSet()) { it.uri }
+        batchPhotos = restored
+        visiblePhotos = restored
+        processedUris = processedUris - restoredUris
+    }
     val monthOptions = remember(sourcePhotos) {
         sourcePhotos.mapNotNull { if (it.dateMillis > 0) SimpleDateFormat(MONTH_FORMAT, Locale.CHINA).format(Date(it.dateMillis)) else null }.distinct()
     }
@@ -2012,6 +2073,15 @@ private fun OrganizePhotosScreen(
     }
     val remainingCount = sourcePhotos.count { it.uri !in processedUris }
     val batchComplete = batchPhotos.isNotEmpty() && batchPhotos.all { it.uri in processedUris }
+    LaunchedEffect(restoreViewerUri, visiblePhotos) {
+        if (gameMode) return@LaunchedEffect
+        val uri = restoreViewerUri ?: return@LaunchedEffect
+        val index = visiblePhotos.indexOfFirst { it.uri.toString() == uri }
+        if (index >= 0) {
+            viewerIndex = index
+            onRestoreViewerHandled()
+        }
+    }
     BackHandler(onBack = onBack)
     // ORGANIZE_MODE_SWITCH
     if (gameMode) {
@@ -2022,7 +2092,10 @@ private fun OrganizePhotosScreen(
             canUndo = canUndo,
             onUndo = onUndo,
             onBack = onBack,
-            onStageDelete = onStageDelete,
+            onStageDelete = onGameStageDelete,
+            initialBatchUris = initialGroupUris,
+            restoreViewerUri = restoreViewerUri,
+            onRestoreViewerHandled = onRestoreViewerHandled,
             onSeen = onSeen,
             onTrash = onTrash,
             onExitGame = { onGameModeChange(false) },
@@ -2091,7 +2164,7 @@ private fun OrganizePhotosScreen(
                             val staged = visiblePhotos.filter { it.uri in selected }
                             processedUris = processedUris + staged.map { it.uri }
                             visiblePhotos = visiblePhotos.filterNot { it.uri in selected }
-                            onStageDelete(staged)
+                            onStageDelete(staged, null)
                             selected = emptySet()
                             selecting = false
                             Toast.makeText(context, "已放入删除暂存区", Toast.LENGTH_SHORT).show()
@@ -2146,7 +2219,7 @@ private fun OrganizePhotosScreen(
                 val wasLast = visiblePhotos.size <= 1
                 processedUris = processedUris + photo.uri
                 visiblePhotos = visiblePhotos.filterNot { it.uri == photo.uri }
-                onStageDelete(listOf(photo))
+                onStageDelete(listOf(photo), photo.uri)
                 if (wasLast) {
                     viewerIndex = null
                     onTrash(group)
@@ -2203,7 +2276,10 @@ private fun PhotoDeleteGameScreen(
     canUndo: Boolean,
     onUndo: () -> Unit,
     onBack: () -> Unit,
-    onStageDelete: (List<PhotoItem>) -> Unit,
+    onStageDelete: (List<PhotoItem>, List<PhotoItem>, Uri?) -> Unit,
+    initialBatchUris: List<String>?,
+    restoreViewerUri: String?,
+    onRestoreViewerHandled: () -> Unit,
     onSeen: (Collection<PhotoItem>) -> Unit,
     onTrash: (List<PhotoItem>) -> Unit,
     onExitGame: () -> Unit,
@@ -2213,8 +2289,14 @@ private fun PhotoDeleteGameScreen(
     var modeMenuExpanded by remember { mutableStateOf(false) }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var roundSize by rememberSaveable { mutableStateOf(6) }
-    var remaining by remember(photos) { mutableStateOf(photos) }
-    var batch by remember(photos, roundSize) { mutableStateOf(remaining.shuffled().take(roundSize)) }
+    val restoredBatch = initialBatchUris?.let { ids -> photos.filter { it.uri.toString() in ids } }.orEmpty()
+    val restoredBatchUris = remember(restoredBatch) { restoredBatch.mapTo(HashSet()) { it.uri } }
+    var remaining by remember(photos, initialBatchUris) {
+        mutableStateOf(if (initialBatchUris == null) photos else photos.filterNot { it.uri in restoredBatchUris })
+    }
+    var batch by remember(photos, roundSize, initialBatchUris) {
+        mutableStateOf(if (initialBatchUris == null) remaining.shuffled().take(roundSize) else restoredBatch)
+    }
     val cardBounds = remember { mutableStateMapOf<Uri, Rect>() }
     val swipeTrail = remember { mutableStateListOf<Offset>() }
     val cutThisStroke = remember { mutableSetOf<Uri>() }
@@ -2222,10 +2304,19 @@ private fun PhotoDeleteGameScreen(
     var comboCount by remember { mutableStateOf(0) }
     var comboToken by remember { mutableStateOf(0) }
     val flyingPhotos = remember { mutableStateMapOf<Uri, Pair<PhotoItem, Rect>>() }
+    LaunchedEffect(restoreViewerUri, batch) {
+        val uri = restoreViewerUri ?: return@LaunchedEffect
+        val index = batch.indexOfFirst { it.uri.toString() == uri }
+        if (index >= 0) {
+            previewIndex = index
+            onRestoreViewerHandled()
+        }
+    }
 
-    fun stage(photosToStage: Collection<PhotoItem>) {
+    fun stage(photosToStage: Collection<PhotoItem>, previewUri: Uri? = null) {
         val staged = photosToStage.distinctBy { it.uri }.filter { photo -> batch.any { it.uri == photo.uri } }
         if (staged.isEmpty()) return
+        val originalBatch = batch
         staged.forEach { photo -> cardBounds[photo.uri]?.let { bounds -> flyingPhotos[photo.uri] = photo to bounds } }
         gameScope.launch {
             delay(340)
@@ -2234,7 +2325,7 @@ private fun PhotoDeleteGameScreen(
         val stagedUris = staged.mapTo(mutableSetOf()) { it.uri }
         remaining = remaining.filterNot { it.uri in stagedUris }
         batch = batch.filterNot { it.uri in stagedUris }
-        onStageDelete(staged)
+        onStageDelete(staged, originalBatch, previewUri)
     }
     val latestBatch = rememberUpdatedState(batch)
     val latestStage = rememberUpdatedState<(Collection<PhotoItem>) -> Unit>({ photosToStage -> stage(photosToStage) })
@@ -2453,7 +2544,7 @@ BackHandler(onBack = onBack)
             onStageDelete = {
                 val group = batch
                 val wasLast = batch.size <= 1
-                stage(listOf(it))
+                stage(listOf(it), it.uri)
                 if (wasLast) {
                     previewIndex = null
                     onTrash(group)
