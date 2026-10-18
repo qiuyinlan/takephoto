@@ -1,0 +1,11 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_organize_description"
+    android:icon="@drawable/ic_widget_photo_organize"
+    android:initialLayout="@layout/photo_video_organizer_widget"
+    android:label="@string/widget_organize_name"
+    android:minWidth="180dp"
+    android:minHeight="110dp"
+    android:previewImage="@drawable/photo_video_organizer_widget_preview"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

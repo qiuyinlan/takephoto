@@ -302,6 +302,7 @@ private fun AlbumCameraApp() {
     var openOrganizerWhenLoaded by remember { mutableStateOf(false) }
     var pendingPreview by remember { mutableStateOf<Category?>(null) }
     var pendingOrganize by remember { mutableStateOf(false) }
+    var pendingWidgetOrganizerAction by remember { mutableStateOf<String?>(null) }
     var pendingCategoryName by remember { mutableStateOf("") }
     var pendingDeleteCategory by remember { mutableStateOf<Category?>(null) }
     var importFolders by remember { mutableStateOf<List<ImportFolder>>(emptyList()) }
@@ -331,6 +332,7 @@ private fun AlbumCameraApp() {
                 }
             }
         }
+        pendingWidgetOrganizerAction = launch.getStringExtra(OrganizerWidgetActions.EXTRA)
     }
     var externalCaptureOutput by remember { mutableStateOf<Uri?>(null) }
     val externalCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -549,6 +551,56 @@ private fun AlbumCameraApp() {
         }
         pendingPreview = null
         pendingOrganize = false
+    }
+    LaunchedEffect(pendingWidgetOrganizerAction) {
+        when (pendingWidgetOrganizerAction) {
+            OrganizerWidgetActions.PHOTOS, OrganizerWidgetActions.GAME -> {
+                val gameMode = pendingWidgetOrganizerAction == OrganizerWidgetActions.GAME
+                organizeGameMode = gameMode
+                restorePhotoGroupUris = null
+                if (ContextCompat.checkSelfPermission(context, photoPermission) != PackageManager.PERMISSION_GRANTED) {
+                    pendingOrganize = true
+                    photoPermissionLauncher.launch(photoPermission)
+                } else {
+                    val cachedPhotos = photoCatalog
+                    if (cachedPhotos != null && !mediaCatalogLoading) {
+                        organizePhotos = cachedPhotos.filterNot { it.uri.toString() in reviewedPhotoKeys }
+                        screen = AppScreen.ORGANIZE
+                    } else if (mediaCatalogLoading) {
+                        openOrganizerWhenLoaded = true
+                        loadingOrganize = true
+                    } else {
+                        screenScope.launch {
+                            loadingOrganize = true
+                            runCatching {
+                                refreshMediaCatalog()
+                                photoCatalog.orEmpty()
+                            }.onSuccess {
+                                organizePhotos = it.filterNot { photo -> photo.uri.toString() in reviewedPhotoKeys }
+                                screen = AppScreen.ORGANIZE
+                            }.onFailure {
+                                Toast.makeText(context, "读取照片失败，请稍后重试", Toast.LENGTH_LONG).show()
+                            }
+                            loadingOrganize = false
+                        }
+                    }
+                }
+            }
+            OrganizerWidgetActions.VIDEOS -> {
+                restoreVideoGroupUris = null
+                if (ContextCompat.checkSelfPermission(context, videoPermission) != PackageManager.PERMISSION_GRANTED) {
+                    pendingVideoReview = true
+                    videoPermissionLauncher.launch(videoPermission)
+                } else {
+                    screenScope.launch {
+                        refreshMediaCatalog()
+                        videos = videoCatalog.orEmpty().filterNot { it.uri.toString() in reviewedVideoKeys }
+                        screen = AppScreen.VIDEOS
+                    }
+                }
+            }
+        }
+        pendingWidgetOrganizerAction = null
     }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val name = safeFolderName(pendingCategoryName).ifBlank { uri?.let { folderDisplayName(context, it) }.orEmpty() }

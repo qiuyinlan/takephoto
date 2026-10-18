@@ -1,0 +1,26 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F5F7F4"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="10dp">
+
+    <ImageView
+        android:layout_width="62dp"
+        android:layout_height="62dp"
+        android:contentDescription="@string/widget_game_name"
+        android:src="@drawable/ic_widget_game_organize" />
+
+    <TextView
+        android:id="@+id/widget_game_action"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center"
+        android:text="@string/widget_game_action"
+        android:textColor="#1B3C2E"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+</LinearLayout>
