@@ -977,7 +977,7 @@ private fun AlbumCameraApp() {
             canUndo = undoableStages.isNotEmpty(),
             onBack = { restoreVideoGroupUris = null; screen = AppScreen.HOME },
             onTrash = { group ->
-                restoreVideoGroupUris = group.map { it.uri.toString() }
+                restoreVideoGroupUris = group.map { it.uri.toString() }.takeIf { it.isNotEmpty() }
                 trashCategory = null
                 trashReturnScreen = AppScreen.VIDEOS
                 screen = AppScreen.VIDEO_TRASH
@@ -3028,7 +3028,7 @@ private fun TrashScreen(
 @Composable
 private fun VideoPoster(video: VideoItem) {
     val context = LocalContext.current
-    val bitmapState = produceState<Bitmap?>(initialValue = null, key1 = video.uri) {
+    val bitmapState = produceState<Bitmap?>(initialValue = VideoThumbnailCache.get(video.uri.toString()), key1 = video.uri) {
         value = withContext(Dispatchers.IO) { loadVideoThumbnail(context, video) }
     }
     Box(Modifier.fillMaxSize().background(Color(0xFF17211D)), contentAlignment = Alignment.Center) {
@@ -3118,7 +3118,7 @@ private fun VideoOrganizerScreen(
             else -> available.filter { video -> selectedMonth == null || (video.dateMillis > 0 && SimpleDateFormat(MONTH_FORMAT, Locale.CHINA).format(Date(video.dateMillis)) == selectedMonth) }
         }
         visibleVideos = next
-        viewerUri = next.firstOrNull()?.uri
+        viewerUri = null
     }
     val count = countText.toIntOrNull()?.coerceIn(1, 500) ?: 20
     val monthOptions = remember(sourceVideos) {
@@ -3150,35 +3150,29 @@ private fun VideoOrganizerScreen(
             onTrash = { viewerUri = null; onTrash(visibleVideos) },
             onUndo = onUndo,
             onStageDelete = { video ->
-                val group = visibleVideos
-                val wasLast = visibleVideos.size <= 1
+                val currentIndex = visibleVideos.indexOfFirst { it.uri == video.uri }
+                val nextVideo = visibleVideos.getOrNull(currentIndex + 1)
                 processedUris = processedUris + video.uri
                 visibleVideos = visibleVideos.filterNot { it.uri == video.uri }
                 onStageDelete(video)
-                if (wasLast) {
-                    advanceVideoGroup()
-                }
+                viewerUri = nextVideo?.uri
             },
             onKeep = { video ->
-                val group = visibleVideos
-                val wasLast = visibleVideos.size <= 1
+                val currentIndex = visibleVideos.indexOfFirst { it.uri == video.uri }
+                val nextVideo = visibleVideos.getOrNull(currentIndex + 1)
                 processedUris = processedUris + video.uri
                 visibleVideos = visibleVideos.filterNot { it.uri == video.uri }
                 onKeep(video)
-                if (wasLast) {
-                    advanceVideoGroup()
-                }
+                viewerUri = nextVideo?.uri
             },
             onMove = { video, target ->
-                val group = visibleVideos
-                val wasLast = visibleVideos.size <= 1
                 val result = onMove(video, target)
                 if (result == VideoMoveResult.MOVED) {
+                    val currentIndex = visibleVideos.indexOfFirst { it.uri == video.uri }
+                    val nextVideo = visibleVideos.getOrNull(currentIndex + 1)
                     processedUris = processedUris + video.uri
                     visibleVideos = visibleVideos.filterNot { it.uri == video.uri }
-                    if (wasLast) {
-                        advanceVideoGroup()
-                    }
+                    viewerUri = nextVideo?.uri
                 }
                 result
             },
@@ -3239,7 +3233,35 @@ private fun VideoOrganizerScreen(
                 }
             }
             if (visibleVideos.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("没有找到可整理的视频", color = Muted) }
+                Column(
+                    Modifier.fillMaxSize().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(Icons.Filled.VideoLibrary, null, tint = Moss, modifier = Modifier.size(42.dp))
+                    Text(
+                        when {
+                            remainingCount == 0 && processedUris.isNotEmpty() -> "视频已整理完成"
+                            processedUris.isNotEmpty() -> "本组已整理完成"
+                            else -> "没有找到可整理的视频"
+                        },
+                        color = Ink,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                    if (remainingCount > 0 && processedUris.isNotEmpty()) {
+                        Button(
+                            onClick = ::advanceVideoGroup,
+                            modifier = Modifier.padding(top = 16.dp),
+                        ) { Text("下一组 · 剩余 $remainingCount 个") }
+                    }
+                    if (stagedCount > 0) {
+                        TextButton(onClick = { onTrash(emptyList()) }) {
+                            Text("查看暂存区（$stagedCount）", color = Moss)
+                        }
+                    }
+                }
             } else {
                 LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(visibleVideos, key = { it.uri.toString() }) { video ->
@@ -3303,7 +3325,9 @@ private fun VideoReviewScreen(
     val preloadManagerBuilder = remember(context) { DefaultPreloadManager.Builder(context, targetPreloadStatusControl) }
     val preloadManager = remember(preloadManagerBuilder) { preloadManagerBuilder.build() }
     val player = remember(preloadManagerBuilder) { preloadManagerBuilder.buildExoPlayer() }
-    var renderedVideoUri by remember(player) { mutableStateOf<Uri?>(null) }
+    val frameReadyForCurrent = remember(currentVideo?.uri) { mutableStateOf(false) }
+    val latestFrameReady = rememberUpdatedState(frameReadyForCurrent)
+    val latestCurrentUri = rememberUpdatedState(currentVideo?.uri)
     val mediaItems = remember(videos) { videos.map { ExoMediaItem.fromUri(it.uri) } }
     val managedMediaItems = remember(preloadManager) { mutableMapOf<Uri, Pair<Int, ExoMediaItem>>() }
     LaunchedEffect(videos, currentIndex, mediaItems) {
@@ -3342,14 +3366,17 @@ private fun VideoReviewScreen(
     DisposableEffect(player) {
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onRenderedFirstFrame() {
-                renderedVideoUri = player.currentMediaItem?.localConfiguration?.uri
+                val renderedUri = player.currentMediaItem?.localConfiguration?.uri
+                if (renderedUri != null && renderedUri == latestCurrentUri.value) {
+                    latestFrameReady.value.value = true
+                }
             }
         }
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
     LaunchedEffect(currentVideo?.uri) {
-        renderedVideoUri = null
+        frameReadyForCurrent.value = false
         player.setPlaybackParameters(PlaybackParameters(1f))
         heldSpeed = null
         playbackPosition = 0L
@@ -3425,6 +3452,7 @@ private fun VideoReviewScreen(
                         .fillMaxSize()
                         .padding(top = 72.dp, bottom = 170.dp)
                         .offset { IntOffset(0, swipeOffset.value.roundToInt()) }
+                        .graphicsLayer { alpha = if (frameReadyForCurrent.value) 1f else 0f }
                         .zIndex(1f)
                         .pointerInput(currentVideo.uri) {
                         awaitEachGesture {
@@ -3508,7 +3536,7 @@ private fun VideoReviewScreen(
                         }
                         },
                 )
-            if (renderedVideoUri != currentVideo.uri) {
+            if (!frameReadyForCurrent.value) {
                 Box(
                     Modifier
                         .fillMaxSize()
