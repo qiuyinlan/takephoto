@@ -13,37 +13,65 @@ internal object CategoryCaptureWidget {
     private const val PREFS = "category_capture_widgets"
     const val ACTION_EXTRA = "category_widget_action"
     const val CATEGORY_EXTRA = "category_widget_name"
+    const val WIDGET_ID_EXTRA = "category_widget_id"
+    const val ACTION_SELECT_CATEGORY = "select-category"
     const val ACTION_CAPTURE = "capture"
 
     fun saveCategory(context: Context, widgetId: Int, categoryName: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString("category_$widgetId", categoryName).apply()
+            .edit()
+            .putString("category_$widgetId", categoryName)
+            .putBoolean("category_confirmed_$widgetId", false)
+            .apply()
     }
+
+    fun confirmCategory(context: Context, widgetId: Int, categoryName: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString("category_$widgetId", categoryName)
+            .putBoolean("category_confirmed_$widgetId", true)
+            .apply()
+    }
+
+    fun savedCategory(context: Context, widgetId: Int): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("category_$widgetId", null)
 
     fun update(context: Context, manager: AppWidgetManager, widgetId: Int) {
         val categories = CategoryStore.load(context)
-        val categoryName = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString("category_$widgetId", null)
+        val selectedCategory = savedCategory(context, widgetId)
             ?.takeIf { name -> categories.any { it.name == name } }
-            ?: categories.firstOrNull()?.name
-            ?: context.getString(R.string.widget_default_category)
+        val hasConfirmedCategory = selectedCategory != null && context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean("category_confirmed_$widgetId", false)
         val views = RemoteViews(context.packageName, R.layout.category_capture_widget)
-        views.setImageViewResource(R.id.widget_icon, R.mipmap.ic_launcher)
-        views.setTextViewText(R.id.widget_title, context.getString(R.string.widget_category_name))
-        views.setTextViewText(R.id.widget_category_action, context.getString(R.string.widget_action_label, categoryName))
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(ACTION_EXTRA, ACTION_CAPTURE)
-            putExtra(CATEGORY_EXTRA, categoryName)
-            data = Uri.parse("takephoto://widget/$widgetId")
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            widgetId,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        views.setImageViewResource(R.id.widget_icon, R.drawable.ic_category_camera)
+        views.setTextViewText(
+            R.id.widget_category_action,
+            selectedCategory ?: context.getString(R.string.widget_choose_category),
         )
-        views.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
+        fun intentFor(action: String, path: String, category: String? = null): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(ACTION_EXTRA, action)
+                putExtra(WIDGET_ID_EXTRA, widgetId)
+                if (category != null) putExtra(CATEGORY_EXTRA, category)
+                data = Uri.parse("takephoto://widget/$widgetId/$path")
+            }
+            return PendingIntent.getActivity(
+                context,
+                widgetId * 10 + if (action == ACTION_CAPTURE) 1 else 0,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+        val selectIntent = intentFor(ACTION_SELECT_CATEGORY, "select")
+        val captureIntent = if (hasConfirmedCategory) {
+            intentFor(ACTION_CAPTURE, "capture", selectedCategory)
+        } else {
+            intentFor(ACTION_SELECT_CATEGORY, "select")
+        }
+        views.setOnClickPendingIntent(R.id.widget_root, selectIntent)
+        views.setOnClickPendingIntent(R.id.widget_category_action, selectIntent)
+        views.setOnClickPendingIntent(R.id.widget_icon, captureIntent)
         manager.updateAppWidget(widgetId, views)
     }
 

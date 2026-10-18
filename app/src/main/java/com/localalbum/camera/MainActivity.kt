@@ -1,6 +1,7 @@
 package com.localalbum.camera
 
 import android.Manifest
+import android.appwidget.AppWidgetManager
 import android.content.ContentValues
 import android.content.ComponentName
 import android.content.ClipData
@@ -271,6 +272,7 @@ private fun AlbumCameraApp() {
     var showCreateDialog by remember { mutableStateOf(false) }
     var cameraChoiceCategory by remember { mutableStateOf<Category?>(null) }
     var cameraAppOptions by remember { mutableStateOf<List<ResolveInfo>>(emptyList()) }
+    var pendingWidgetCategoryId by remember { mutableStateOf<Int?>(null) }
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
     var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
     var organizeGameMode by rememberSaveable { mutableStateOf(false) }
@@ -311,13 +313,22 @@ private fun AlbumCameraApp() {
     val activity = context as? MainActivity
     LaunchedEffect(activity?.widgetLaunch) {
         val launch = activity?.consumeWidgetLaunch() ?: return@LaunchedEffect
-        if (launch.getStringExtra(CategoryCaptureWidget.ACTION_EXTRA) == CategoryCaptureWidget.ACTION_CAPTURE) {
-            val requestedName = launch.getStringExtra(CategoryCaptureWidget.CATEGORY_EXTRA)
-            val category = categories.firstOrNull { it.name == requestedName } ?: categories.firstOrNull()
-            if (category != null) {
+        val widgetId = launch.getIntExtra(CategoryCaptureWidget.WIDGET_ID_EXTRA, AppWidgetManager.INVALID_APPWIDGET_ID)
+        when (launch.getStringExtra(CategoryCaptureWidget.ACTION_EXTRA)) {
+            CategoryCaptureWidget.ACTION_SELECT_CATEGORY -> {
+                if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) pendingWidgetCategoryId = widgetId
+            }
+            CategoryCaptureWidget.ACTION_CAPTURE -> {
+                val savedName = if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) CategoryCaptureWidget.savedCategory(context, widgetId) else null
+                val requestedName = savedName ?: launch.getStringExtra(CategoryCaptureWidget.CATEGORY_EXTRA)
+                val category = categories.firstOrNull { it.name == requestedName }
+                if (category == null && widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    pendingWidgetCategoryId = widgetId
+                } else if (category != null) {
                 val intent = Intent("android.media.action.IMAGE_CAPTURE")
                 cameraAppOptions = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
                 cameraChoiceCategory = category
+                }
             }
         }
     }
@@ -878,6 +889,38 @@ private fun AlbumCameraApp() {
                 showCreateDialog = false
             },
             onPickFolder = { name -> pendingCategoryName = name; folderPicker.launch(null) },
+        )
+    }
+    pendingWidgetCategoryId?.let { widgetId ->
+        AlertDialog(
+            onDismissRequest = { pendingWidgetCategoryId = null },
+            title = { Text(context.getString(R.string.widget_choose_category)) },
+            text = {
+                Column {
+                    categories.forEach { category ->
+                        TextButton(
+                            onClick = {
+                                CategoryCaptureWidget.confirmCategory(context, widgetId, category.name)
+                                CategoryCaptureWidget.updateAll(context)
+                                selectedCategory = category.name
+                                pendingWidgetCategoryId = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(category.name, color = Ink)
+                                Text(category.displayLocation(), style = MaterialTheme.typography.labelSmall, color = Muted)
+                            }
+                        }
+                    }
+                    if (categories.isEmpty()) {
+                        TextButton(onClick = { pendingWidgetCategoryId = null; showCreateDialog = true }) {
+                            Text("创建分类")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pendingWidgetCategoryId = null }) { Text(context.getString(R.string.camera_choice_cancel)) } },
         )
     }
     cameraChoiceCategory?.let { category ->
