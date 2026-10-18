@@ -2074,12 +2074,23 @@ private fun PhotoViewerScreen(
     autoPlayEnabled: Boolean = false,
 ) {
     if (photos.isEmpty()) { onClose(); return }
+    val context = LocalContext.current
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, photos.lastIndex), pageCount = { photos.size })
     val scope = rememberCoroutineScope()
     var autoPlaying by remember { mutableStateOf(false) }
     var autoDeleteDelayMillis by remember { mutableStateOf(1500L) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var expandedImage by remember { mutableStateOf(false) }
+    var pendingPhotoMove by remember { mutableStateOf<Pair<PhotoItem, Category>?>(null) }
+    val latestOnMove = rememberUpdatedState(onMove)
+    val photoMoveRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val move = pendingPhotoMove
+        pendingPhotoMove = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && move != null) {
+            runCatching { latestOnMove.value(move.first, move.second) }
+                .onFailure { Toast.makeText(context, "照片移动失败，仍保留在原位置", Toast.LENGTH_SHORT).show() }
+        }
+    }
     val currentPhoto = photos.getOrNull(pagerState.currentPage)
     LaunchedEffect(currentPhoto?.uri) {
         expandedImage = false
@@ -2133,7 +2144,28 @@ private fun PhotoViewerScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(categories, key = { it.name }) { target ->
-                            TextButton(onClick = { currentPhoto?.let { onMove(it, target) } }) {
+                            TextButton(onClick = {
+                                val photo = currentPhoto ?: return@TextButton
+                                try {
+                                    onMove(photo, target)
+                                } catch (error: android.app.RecoverableSecurityException) {
+                                    pendingPhotoMove = photo to target
+                                    photoMoveRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(error.userAction.actionIntent.intentSender).build())
+                                } catch (_: SecurityException) {
+                                    if (Build.VERSION.SDK_INT >= 30) {
+                                        runCatching {
+                                            val request = MediaStore.createWriteRequest(context.contentResolver, listOf(photo.uri))
+                                            pendingPhotoMove = photo to target
+                                            photoMoveRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
+                                        }.onFailure {
+                                            pendingPhotoMove = null
+                                            Toast.makeText(context, "无法请求照片写入权限，照片仍保留在原位置", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else {
+                                        Toast.makeText(context, "照片移动失败，仍保留在原位置", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }) {
                                 Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = Color(0xFFB9E7C8), modifier = Modifier.size(16.dp))
                                 Text(" ${target.name}", color = Color.White, maxLines = 1)
                             }
@@ -2162,7 +2194,6 @@ private fun PhotoViewerScreen(
                                             tint = Color.White,
                                         )
                                     }
-                                    Text("调节速度", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                 }
                                 DropdownMenu(
                                     expanded = speedMenuExpanded,
