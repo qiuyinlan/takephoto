@@ -2054,6 +2054,7 @@ private fun PhotoPreviewScreen(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun PhotoViewerScreen(
     photos: List<PhotoItem>,
     initialIndex: Int,
@@ -2072,16 +2073,18 @@ private fun PhotoViewerScreen(
     if (photos.isEmpty()) { onClose(); return }
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, photos.lastIndex), pageCount = { photos.size })
     val scope = rememberCoroutineScope()
-    var autoPlaying by remember { mutableStateOf(false) }
+    var autoPlaying by remember { mutableStateOf(autoPlayEnabled) }
+    var autoDeleteDelayMillis by remember { mutableStateOf(1500L) }
+    var speedMenuExpanded by remember { mutableStateOf(false) }
     var expandedImage by remember { mutableStateOf(false) }
     val currentPhoto = photos.getOrNull(pagerState.currentPage)
     LaunchedEffect(currentPhoto?.uri) {
         expandedImage = false
         currentPhoto?.let(onSeen)
     }
-    LaunchedEffect(autoPlayEnabled, autoPlaying, currentPhoto?.uri) {
+    LaunchedEffect(autoPlayEnabled, autoPlaying, autoDeleteDelayMillis, currentPhoto?.uri) {
         if (autoPlayEnabled && autoPlaying) {
-            delay(1000)
+            delay(autoDeleteDelayMillis)
             currentPhoto?.let(onStageDelete)
         }
     }
@@ -2139,8 +2142,42 @@ private fun PhotoViewerScreen(
                     Text(currentPhoto?.name.orEmpty(), color = Color.White, maxLines = 1, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (autoPlayEnabled) {
-                            IconButton(onClick = { autoPlaying = !autoPlaying }) {
-                                Icon(if (autoPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (autoPlaying) "暂停自动播放" else "开始自动播放", tint = Color.White)
+                            Box {
+                                Column(
+                                    modifier = Modifier
+                                        .width(56.dp)
+                                        .combinedClickable(
+                                            onClick = { autoPlaying = !autoPlaying },
+                                            onLongClick = { speedMenuExpanded = true },
+                                        ),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            if (autoPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                            if (autoPlaying) "暂停自动整理" else "开始自动整理",
+                                            tint = Color.White,
+                                        )
+                                    }
+                                    Text("调节速度", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                                DropdownMenu(
+                                    expanded = speedMenuExpanded,
+                                    onDismissRequest = { speedMenuExpanded = false },
+                                ) {
+                                    listOf(1000L, 1500L, 2000L, 2500L).forEach { delayMillis ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                val seconds = delayMillis / 1000
+                                                Text(if (delayMillis % 1000 == 0L) "$seconds 秒" else "${seconds}.5 秒")
+                                            },
+                                            onClick = {
+                                                autoDeleteDelayMillis = delayMillis
+                                                speedMenuExpanded = false
+                                            },
+                                        )
+                                    }
+                                }
                             }
                         }
                         Button(onClick = {
