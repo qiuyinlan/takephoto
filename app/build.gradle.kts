@@ -25,8 +25,8 @@ android {
         applicationId = "com.localalbum.camera"
         minSdk = 29
         targetSdk = 35
-        versionCode = 35
-        versionName = "0.11.18"
+        versionCode = 36
+        versionName = "0.11.19"
     }
 
     signingConfigs {

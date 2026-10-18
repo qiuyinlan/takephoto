@@ -1281,6 +1281,22 @@ private fun HomeScreen(
                     }
                 }
                 item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = onVideos, modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Moss, contentColor = Color.White)) {
+                            Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("  整理视频")
+                        }
+                        IconButton(onClick = onVideoTrash, modifier = Modifier.size(48.dp)) {
+                            Box {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = "视频删除暂存区", tint = Moss)
+                                Surface(color = Color(0xFFFFC107), shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(16.dp)) {
+                                    Box(contentAlignment = Alignment.Center) { Text(videoTrashCount.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Ink) }
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
                     Button(
                         onClick = onOrganizeWeek,
                         enabled = !organizeLoading,
@@ -1295,23 +1311,7 @@ private fun HomeScreen(
                 item {
                     Button(onClick = onImport, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = Moss)) {
                         Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("  导入手机存储/Pictures 文件夹")
-                    }
-                }
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onVideos, modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Moss, contentColor = Color.White)) {
-                            Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("  整理视频")
-                        }
-                        IconButton(onClick = onVideoTrash, modifier = Modifier.size(48.dp)) {
-                            Box {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "视频删除暂存区", tint = Moss)
-                                Surface(color = Color(0xFFFFC107), shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(16.dp)) {
-                                    Box(contentAlignment = Alignment.Center) { Text(videoTrashCount.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Ink) }
-                                }
-                            }
-                        }
+                        Text("  导入一个/多个手机图片子文件夹")
                     }
                 }
                 item {
