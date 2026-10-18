@@ -3706,7 +3706,10 @@ private fun VideoOrganizerScreen(
     val monthOptions = remember(sourceVideos) {
         sourceVideos.mapNotNull { if (it.dateMillis > 0) SimpleDateFormat(MONTH_FORMAT, Locale.CHINA).format(Date(it.dateMillis)) else null }.distinct()
     }
-    LaunchedEffect(mode, countText, selectedMonth, sourceVideos) {
+    // A reviewed item is removed from the parent source list after each action.
+    // That source refresh must not silently create a new round while this round
+    // is being completed; the user controls the next round explicitly.
+    LaunchedEffect(mode, countText, selectedMonth) {
         if (restoredGroupPending) {
             restoredGroupPending = false
             return@LaunchedEffect
