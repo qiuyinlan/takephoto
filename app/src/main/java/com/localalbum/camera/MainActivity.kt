@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.database.ContentObserver
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -153,8 +154,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.composed
@@ -166,6 +167,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -190,6 +193,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executor
 import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -718,11 +723,11 @@ private fun AlbumCameraApp() {
             targetState = screen,
             transitionSpec = {
                 if (targetState == AppScreen.HOME) {
-                    (fadeIn(tween(180)) + slideInHorizontally(tween(200)) { -it / 5 }) togetherWith
-                        (fadeOut(tween(140)) + slideOutHorizontally(tween(180)) { it / 5 })
+                    (fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 6 }) togetherWith
+                        (fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 6 })
                 } else {
-                    (fadeIn(tween(180)) + slideInHorizontally(tween(200)) { it / 5 }) togetherWith
-                        (fadeOut(tween(140)) + slideOutHorizontally(tween(180)) { -it / 5 })
+                    (fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 6 }) togetherWith
+                        (fadeOut(tween(140)) + slideOutVertically(tween(180)) { -it / 6 })
                 }
             },
             label = "main_screen_transition",
@@ -2064,7 +2069,10 @@ private fun PhotoThumb(
     onBoundsChanged: ((Rect?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val bitmapState = produceState<Bitmap?>(initialValue = null, key1 = photo.uri) { value = loadPhotoBitmap(context, photo, 480) }
+    val bitmapState = produceState<Bitmap?>(
+        initialValue = PhotoBitmapCache.get(photo, 480),
+        key1 = photo.uri,
+    ) { value = loadPhotoBitmap(context, photo, 480) }
     DisposableEffect(photo.uri) {
         onDispose { onBoundsChanged?.invoke(null) }
     }
@@ -2142,6 +2150,9 @@ private fun PhotoViewerScreen(
     var autoDeleteDelayMillis by remember { mutableStateOf(1500L) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var expandedImage by remember { mutableStateOf(false) }
+    var stagingPhoto by remember { mutableStateOf<Uri?>(null) }
+    var stageInProgress by remember { mutableStateOf(false) }
+    val trashFlight = remember { Animatable(0f) }
     var pendingPhotoMove by remember { mutableStateOf<Pair<PhotoItem, Category>?>(null) }
     val latestOnMove = rememberUpdatedState(onMove)
     val photoMoveRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -2153,14 +2164,27 @@ private fun PhotoViewerScreen(
         }
     }
     val currentPhoto = photos.getOrNull(pagerState.currentPage)
+    suspend fun stagePhoto(photo: PhotoItem) {
+        if (stageInProgress) return
+        stageInProgress = true
+        stagingPhoto = photo.uri
+        trashFlight.snapTo(0f)
+        trashFlight.animateTo(1f, tween(340))
+        onStageDelete(photo)
+        stageInProgress = false
+    }
     LaunchedEffect(currentPhoto?.uri) {
         expandedImage = false
+        if (currentPhoto?.uri != stagingPhoto) {
+            stagingPhoto = null
+            trashFlight.snapTo(0f)
+        }
         currentPhoto?.let(onSeen)
     }
     LaunchedEffect(autoPlayEnabled, autoPlaying, autoDeleteDelayMillis, currentPhoto?.uri) {
         if (autoPlayEnabled && autoPlaying) {
             delay(autoDeleteDelayMillis)
-            currentPhoto?.let(onStageDelete)
+            currentPhoto?.let { stagePhoto(it) }
         }
     }
     BackHandler(onBack = onClose)
@@ -2173,8 +2197,14 @@ private fun PhotoViewerScreen(
                     .padding(top = 72.dp, bottom = 170.dp)
                     .padding(if (expandedImage) 0.dp else 12.dp),
                 beyondViewportPageCount = 1,
+                key = { page -> photos[page].uri },
             ) { page ->
-                ZoomablePhotoPageImage(photos[page], onLongPress = { expandedImage = true })
+                val pagePhoto = photos[page]
+                ZoomablePhotoPageImage(
+                    pagePhoto,
+                    onLongPress = { expandedImage = true },
+                    trashFlight = if (pagePhoto.uri == stagingPhoto) trashFlight.value else 0f,
+                )
             }
             Column(Modifier.fillMaxSize().padding(WindowInsets.safeDrawing.asPaddingValues()).zIndex(3f)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2241,36 +2271,81 @@ private fun PhotoViewerScreen(
                             Box {
                                 Column(
                                     modifier = Modifier
-                                        .width(56.dp)
+                                        .width(40.dp)
                                         .combinedClickable(
                                             onClick = { autoPlaying = !autoPlaying },
                                             onLongClick = { speedMenuExpanded = true },
                                         ),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
-                                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                                    Box(
+                                        Modifier.size(40.dp).background(Color.White.copy(alpha = .12f), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
                                         Icon(
                                             if (autoPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                            if (autoPlaying) "暂停自动整理" else "开始自动整理",
+                                            contentDescription = null,
                                             tint = Color.White,
+                                            modifier = Modifier.size(20.dp),
                                         )
                                     }
                                 }
                                 DropdownMenu(
                                     expanded = speedMenuExpanded,
                                     onDismissRequest = { speedMenuExpanded = false },
+                                    shape = RoundedCornerShape(20.dp),
+                                    containerColor = Color(0xFFF5F7F4),
+                                    modifier = Modifier.width(248.dp),
                                 ) {
-                                    listOf(1000L, 1500L, 2000L, 2500L).forEach { delayMillis ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                val seconds = delayMillis / 1000
-                                                Text(if (delayMillis % 1000 == 0L) "$seconds 秒" else "${seconds}.5 秒")
-                                            },
-                                            onClick = {
-                                                autoDeleteDelayMillis = delayMillis
-                                                speedMenuExpanded = false
-                                            },
+                                    Column(
+                                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            "\u81EA\u52A8\u6574\u7406\u901F\u5EA6",
+                                            color = Ink,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp),
                                         )
+                                        Text(
+                                            "\u6BCF\u5F20\u7167\u7247\u505C\u7559\u65F6\u95F4",
+                                            color = Muted,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
+                                        )
+                                        listOf(1000L, 1500L, 2000L, 2500L).forEach { delayMillis ->
+                                            val selected = delayMillis == autoDeleteDelayMillis
+                                            val seconds = delayMillis / 1000
+                                            val label = if (delayMillis % 1000 == 0L) "$seconds \u79D2" else "${seconds}.5 \u79D2"
+                                            Surface(
+                                                onClick = {
+                                                    autoDeleteDelayMillis = delayMillis
+                                                    speedMenuExpanded = false
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (selected) Moss else Color.White,
+                                                contentColor = if (selected) Color.White else Ink,
+                                                modifier = Modifier.fillMaxWidth().pressFeedback(),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    Text(
+                                                        label,
+                                                        modifier = Modifier.weight(1f),
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    )
+                                                    if (selected) {
+                                                        Text("\u5F53\u524D", style = MaterialTheme.typography.labelSmall)
+                                                        Icon(Icons.Filled.Check, contentDescription = "Selected $label", modifier = Modifier.size(18.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -2291,8 +2366,8 @@ private fun PhotoViewerScreen(
                         }
                         Button(onClick = {
                             autoPlaying = false
-                            photos.getOrNull(pagerState.currentPage)?.let(onStageDelete)
-                        }, modifier = Modifier.weight(1f).pressFeedback(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF343434), contentColor = Color.White)) {
+                            currentPhoto?.let { photo -> scope.launch { stagePhoto(photo) } }
+                        }, enabled = !stageInProgress, modifier = Modifier.weight(1f).pressFeedback(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF343434), contentColor = Color.White)) {
                             Icon(Icons.Filled.DeleteOutline, null)
                             Text("  暂存删除", maxLines = 1, softWrap = false)
                         }
@@ -2314,7 +2389,11 @@ private fun PhotoPageImage(photo: PhotoItem) {
 }
 
 @Composable
-private fun ZoomablePhotoPageImage(photo: PhotoItem, onLongPress: (() -> Unit)? = null) {
+private fun ZoomablePhotoPageImage(
+    photo: PhotoItem,
+    onLongPress: (() -> Unit)? = null,
+    trashFlight: Float = 0f,
+) {
     val context = LocalContext.current
     val bitmapState = produceState<Bitmap?>(initialValue = null, key1 = photo.uri) {
         value = loadPhotoBitmap(context, photo, 4096)
@@ -2353,10 +2432,13 @@ private fun ZoomablePhotoPageImage(photo: PhotoItem, onLongPress: (() -> Unit)? 
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = translation.x
-                        translationY = translation.y
+                        val flight = trashFlight.coerceIn(0f, 1f)
+                        scaleX = scale * (1f - flight * .72f)
+                        scaleY = scale * (1f - flight * .72f)
+                        translationX = translation.x + flight * 260.dp.toPx()
+                        translationY = translation.y - flight * 460.dp.toPx()
+                        rotationZ = flight * 18f
+                        alpha = 1f - flight
                     },
                 contentScale = ContentScale.Fit,
             )
@@ -2370,16 +2452,41 @@ private object PhotoBitmapCache {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
 
-    fun get(key: String): Bitmap? = synchronized(cache) { cache.get(key) }
+    private fun key(photo: PhotoItem, maxDimension: Int): String =
+        "${photo.uri}|${photo.dateMillis}|${photo.sizeBytes}|$maxDimension"
 
-    fun put(key: String, bitmap: Bitmap) {
-        synchronized(cache) { cache.put(key, bitmap) }
+    fun get(photo: PhotoItem, maxDimension: Int): Bitmap? = synchronized(cache) { cache.get(key(photo, maxDimension)) }
+
+    fun put(photo: PhotoItem, maxDimension: Int, bitmap: Bitmap) {
+        synchronized(cache) { cache.put(key(photo, maxDimension), bitmap) }
+    }
+
+    fun diskFile(context: Context, photo: PhotoItem, maxDimension: Int): File {
+        val key = key(photo, maxDimension)
+        val hash = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return File(File(context.cacheDir, "photo-thumbnails"), "$hash.jpg")
     }
 }
 
 private suspend fun loadPhotoBitmap(context: Context, photo: PhotoItem, maxDimension: Int): Bitmap? = withContext(Dispatchers.IO) {
-    val key = "${photo.uri}|$maxDimension"
-    PhotoBitmapCache.get(key) ?: decodePhotoBitmap(context, photo, maxDimension)?.also { PhotoBitmapCache.put(key, it) }
+    PhotoBitmapCache.get(photo, maxDimension)?.let { return@withContext it }
+    val diskFile = if (maxDimension <= 480) PhotoBitmapCache.diskFile(context, photo, maxDimension) else null
+    diskFile?.takeIf { it.isFile }?.let { cachedFile ->
+        BitmapFactory.decodeFile(cachedFile.absolutePath)?.let { bitmap ->
+            PhotoBitmapCache.put(photo, maxDimension, bitmap)
+            return@withContext bitmap
+        }
+    }
+    decodePhotoBitmap(context, photo, maxDimension)?.also { bitmap ->
+        PhotoBitmapCache.put(photo, maxDimension, bitmap)
+        if (diskFile != null) runCatching {
+            diskFile.parentFile?.mkdirs()
+            val temporary = File(diskFile.parentFile, "${diskFile.name}.${Thread.currentThread().id}.tmp")
+            FileOutputStream(temporary).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 84, it) }
+            if (!temporary.renameTo(diskFile)) temporary.delete()
+        }
+    }
 }
 
 private fun decodePhotoBitmap(context: Context, photo: PhotoItem, maxDimension: Int): Bitmap? = runCatching {
@@ -2520,9 +2627,43 @@ private fun OrganizePhotosScreen(
             if (!weeklyMode) {
                 Box {
                     IconButton(onClick = { modeMenuExpanded = true }) { Icon(Icons.Filled.SwapHoriz, "切换整理模式", tint = Moss) }
-                    DropdownMenu(expanded = modeMenuExpanded, onDismissRequest = { modeMenuExpanded = false }) {
-                        DropdownMenuItem(text = { Text("普通整理") }, onClick = { modeMenuExpanded = false })
-                        DropdownMenuItem(text = { Text("游戏删照片") }, onClick = { onGameModeChange(true); modeMenuExpanded = false })
+                    if (modeMenuExpanded) {
+                        AlertDialog(
+                            onDismissRequest = { modeMenuExpanded = false },
+                            containerColor = Color(0xFF173326),
+                            title = { Text("选择整理方式", color = Color.White, fontWeight = FontWeight.Bold) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    listOf("普通整理" to true, "游戏删照片" to false).forEach { (label, selected) ->
+                                        Surface(
+                                            onClick = {
+                                                if (!selected) onGameModeChange(true)
+                                                modeMenuExpanded = false
+                                            },
+                                            color = if (selected) Color(0xFF315D4A) else Color(0xFF223D30),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth().pressFeedback(),
+                                        ) {
+                                            Row(
+                                                Modifier.padding(horizontal = 16.dp, vertical = 15.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(label, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                                    Text(
+                                                        if (selected) "当前模式" else "像切片游戏一样快速清理",
+                                                        color = Color.White.copy(alpha = .68f),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                    )
+                                                }
+                                                if (selected) Icon(Icons.Filled.Check, "当前模式", tint = Color(0xFFFFC107))
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {},
+                        )
                     }
                 }
             }
@@ -2720,7 +2861,8 @@ private fun PhotoDeleteGameScreen(
     var gameRootOrigin by remember { mutableStateOf(Offset.Zero) }
     var comboCount by remember { mutableStateOf(0) }
     var comboToken by remember { mutableStateOf(0) }
-    val flyingPhotos = remember { mutableStateMapOf<Uri, Pair<PhotoItem, Rect>>() }
+    val flyingPhotos = remember { mutableStateMapOf<Uri, Triple<PhotoItem, Rect, Offset>>() }
+    var cutDirection by remember { mutableStateOf(Offset(1f, -1f)) }
     LaunchedEffect(restoreViewerUri, batch) {
         val uri = restoreViewerUri ?: return@LaunchedEffect
         val index = batch.indexOfFirst { it.uri.toString() == uri }
@@ -2730,11 +2872,11 @@ private fun PhotoDeleteGameScreen(
         }
     }
 
-    fun stage(photosToStage: Collection<PhotoItem>, previewUri: Uri? = null) {
+    fun stage(photosToStage: Collection<PhotoItem>, previewUri: Uri? = null, direction: Offset = cutDirection) {
         val staged = photosToStage.distinctBy { it.uri }.filter { photo -> batch.any { it.uri == photo.uri } }
         if (staged.isEmpty()) return
         val originalBatch = batch
-        staged.forEach { photo -> cardBounds[photo.uri]?.let { bounds -> flyingPhotos[photo.uri] = photo to bounds } }
+        staged.forEach { photo -> cardBounds[photo.uri]?.let { bounds -> flyingPhotos[photo.uri] = Triple(photo, bounds, direction) } }
         gameScope.launch {
             delay(340)
             staged.forEach { flyingPhotos.remove(it.uri) }
@@ -2745,7 +2887,7 @@ private fun PhotoDeleteGameScreen(
         onStageDelete(staged, originalBatch, previewUri)
     }
     val latestBatch = rememberUpdatedState(batch)
-    val latestStage = rememberUpdatedState<(Collection<PhotoItem>) -> Unit>({ photosToStage -> stage(photosToStage) })
+    val latestStage = rememberUpdatedState<(Collection<PhotoItem>) -> Unit>({ photosToStage -> stage(photosToStage, direction = cutDirection) })
     val latestRootOrigin = rememberUpdatedState(gameRootOrigin)
 
     fun keep(photo: PhotoItem) {
@@ -2780,9 +2922,43 @@ BackHandler(onBack = onBack)
                 IconButton(onClick = { modeMenuExpanded = true }) {
                     Icon(Icons.Filled.SwapHoriz, "切换整理模式", tint = Color(0xFFB9E7C8))
                 }
-                DropdownMenu(expanded = modeMenuExpanded, onDismissRequest = { modeMenuExpanded = false }) {
-                    DropdownMenuItem(text = { Text("普通整理") }, onClick = { onExitGame(); modeMenuExpanded = false })
-                    DropdownMenuItem(text = { Text("游戏删照片") }, onClick = { modeMenuExpanded = false })
+                if (modeMenuExpanded) {
+                    AlertDialog(
+                        onDismissRequest = { modeMenuExpanded = false },
+                        containerColor = Color(0xFF173326),
+                        title = { Text("选择整理方式", color = Color.White, fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                listOf("普通整理" to false, "切片游戏" to true).forEach { (label, selected) ->
+                                    Surface(
+                                        onClick = {
+                                            if (!selected) onExitGame()
+                                            modeMenuExpanded = false
+                                        },
+                                        color = if (selected) Color(0xFF315D4A) else Color(0xFF223D30),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            Modifier.padding(horizontal = 16.dp, vertical = 15.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(label, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                                Text(
+                                                    if (selected) "当前模式" else "逐张查看和整理照片",
+                                                    color = Color.White.copy(alpha = .68f),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                )
+                                            }
+                                            if (selected) Icon(Icons.Filled.Check, "当前模式", tint = Color(0xFFFFC107))
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {},
+                    )
                 }
             }
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
@@ -2806,20 +2982,41 @@ BackHandler(onBack = onBack)
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("本轮 ${batch.size} 张", color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                listOf(4, 6, 8).forEach { size ->
-                    TextButton(onClick = { roundSize = size }) {
-                        Text("${size}张", color = if (roundSize == size) Color(0xFFFFC107) else Color.White.copy(alpha = .7f), fontWeight = if (roundSize == size) FontWeight.Bold else FontWeight.Normal)
+                if (batch.isEmpty() && remaining.isNotEmpty()) {
+                    Button(
+                        onClick = { batch = remaining.shuffled().take(roundSize) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    ) { Text("下一组", maxLines = 1) }
+                } else {
+                    listOf(4, 6, 8).forEach { size ->
+                        TextButton(onClick = { roundSize = size }) {
+                            Text("${size}张", color = if (roundSize == size) Color(0xFFFFC107) else Color.White.copy(alpha = .7f), fontWeight = if (roundSize == size) FontWeight.Bold else FontWeight.Normal)
+                        }
                     }
                 }
             }
             if (batch.isEmpty()) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Text(
+                        if (remaining.isEmpty()) "这一轮已经整理完成" else "本组完成，准备好继续了吗？",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        if (remaining.isEmpty()) "没有更多待整理的照片" else "还有 ${remaining.size} 张照片待整理",
+                        color = Color.White.copy(alpha = .68f),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 7.dp),
+                    )
                     if (remaining.isNotEmpty()) {
                         Button(
                             onClick = { batch = remaining.shuffled().take(roundSize) },
+                            modifier = Modifier.padding(top = 16.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink),
-                            modifier = Modifier.padding(top = 12.dp),
-                        ) { Text("\u4e0b\u4e00\u7ec4") }
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                        ) { Text("下一组", maxLines = 1) }
                     }
                     if (stagedCount > 0) TextButton(onClick = { onTrash(batch) }) { Text("\u67e5\u770b\u5220\u9664\u6682\u5b58\u533a", color = Color(0xFFFFC107)) }
                 }
@@ -2871,6 +3068,7 @@ BackHandler(onBack = onBack)
                                     previous = point
                                 }
                                 if (moved && photosHitThisStroke.isNotEmpty()) {
+                                    cutDirection = (previous - down.position).let { if (it.getDistance() > 1f) it else Offset(1f, -1f) }
                                     latestStage.value(photosHitThisStroke.values.toList())
                                 } else if (!moved && comboCount > 0) {
                                     comboCount = 0
@@ -2922,28 +3120,31 @@ BackHandler(onBack = onBack)
                                 moveTo(swipeTrail.first().x, swipeTrail.first().y)
                                 swipeTrail.drop(1).forEach { lineTo(it.x, it.y) }
                             }
-                            drawPath(path, Color(0xFFFFE082), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round))
-                            drawPath(path, Color.White.copy(alpha = .8f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+                            drawPath(path, Color(0xFFFFB300).copy(alpha = .28f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 16.dp.toPx(), cap = StrokeCap.Round))
+                            drawPath(path, Color(0xFFFFE082), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round))
+                            drawPath(path, Color.White, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
                         }
                     }
                     if (comboCount > 1) {
                         Surface(
                             color = Color(0xFFFFC107),
                             shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp).zIndex(3f),
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp).zIndex(3f)
+                                .graphicsLayer { val pulse = if (comboCount > 2) 1.12f else 1f; scaleX = pulse; scaleY = pulse },
                         ) {
                             Text("${comboCount} 连击", color = Ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                         }
                     }
-                    flyingPhotos.values.toList().forEach { (photo, bounds) ->
+                    flyingPhotos.values.toList().forEach { (photo, bounds, direction) ->
                         val bitmapState = produceState<Bitmap?>(initialValue = null, key1 = photo.uri) {
                             value = loadPhotoBitmap(context, photo, 720)
                         }
-                        FlyingPhotoEffect(
+                        SlicedPhotoEffect(
                             photo = photo,
                             bitmap = bitmapState.value,
                             bounds = bounds,
                             rootOrigin = gameRootOrigin,
+                            direction = direction,
                             onFinished = { flyingPhotos.remove(photo.uri) },
                         )
                     }
@@ -3016,31 +3217,67 @@ private fun segmentIntersectsRect(start: Offset, end: Offset, bounds: Rect): Boo
 }
 
 @Composable
-private fun FlyingPhotoEffect(photo: PhotoItem, bitmap: Bitmap?, bounds: Rect, rootOrigin: Offset, onFinished: () -> Unit) {
+private fun SlicedPhotoEffect(
+    photo: PhotoItem,
+    bitmap: Bitmap?,
+    bounds: Rect,
+    rootOrigin: Offset,
+    direction: Offset,
+    onFinished: () -> Unit,
+) {
     val progress = remember(photo.uri) { Animatable(0f) }
-    LaunchedEffect(photo.uri) { progress.animateTo(1f, tween(320)); onFinished() }
+    LaunchedEffect(photo.uri) { progress.animateTo(1f, tween(380)); onFinished() }
     val density = LocalDensity.current
     val width = with(density) { bounds.width.toDp() }
     val height = with(density) { bounds.height.toDp() }
-    Box(
+    val cut = Offset(direction.x, direction.y).let {
+        val length = it.getDistance().coerceAtLeast(1f)
+        Offset(it.x / length, it.y / length)
+    }
+    val separation = Offset(-cut.y, cut.x)
+    Canvas(
         Modifier
-            .offset {
-                IntOffset(
-                    x = (bounds.left - rootOrigin.x + progress.value * 48.dp.toPx()).roundToInt(),
-                    y = (bounds.top - rootOrigin.y - progress.value * 100.dp.toPx()).roundToInt(),
-                )
-            }
+            .offset { IntOffset((bounds.left - rootOrigin.x).roundToInt(), (bounds.top - rootOrigin.y).roundToInt()) }
             .size(width, height)
-            .graphicsLayer {
-                alpha = 1f - progress.value
-                scaleX = 1f - progress.value * .25f
-                scaleY = 1f - progress.value * .25f
-                rotationZ = progress.value * 18f
-            }
             .zIndex(4f),
     ) {
-        if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = photo.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Surface(Modifier.fillMaxSize(), color = Moss, shape = RoundedCornerShape(14.dp)) {}
+        val image = bitmap?.asImageBitmap() ?: return@Canvas
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val spread = size.width * .38f * progress.value
+        val gravity = size.height * .17f * progress.value * progress.value
+        val dstSize = androidx.compose.ui.unit.IntSize(size.width.roundToInt(), size.height.roundToInt())
+        val leftShift = Offset(-separation.x * spread, -separation.y * spread + gravity)
+        val rightShift = Offset(separation.x * spread, separation.y * spread + gravity)
+        val extent = size.maxDimension * 2f
+        fun halfPath(side: Float) = Path().apply {
+            val along = Offset(cut.x * extent, cut.y * extent)
+            val normal = Offset(separation.x * side * extent, separation.y * side * extent)
+            moveTo(center.x - along.x, center.y - along.y)
+            lineTo(center.x + along.x, center.y + along.y)
+            lineTo(center.x + along.x + normal.x, center.y + along.y + normal.y)
+            lineTo(center.x - along.x + normal.x, center.y - along.y + normal.y)
+            close()
+        }
+        withTransform({
+            translate(leftShift.x, leftShift.y)
+            rotate(-14f * progress.value, center)
+            scale(1f - .08f * progress.value, 1f - .08f * progress.value, center)
+        }) {
+            clipPath(halfPath(-1f)) {
+                drawImage(image, dstSize = dstSize)
+            }
+        }
+        withTransform({
+            translate(rightShift.x, rightShift.y)
+            rotate(14f * progress.value, center)
+            scale(1f - .08f * progress.value, 1f - .08f * progress.value, center)
+        }) {
+            clipPath(halfPath(1f)) {
+                drawImage(image, dstSize = dstSize)
+            }
+        }
+        val flash = (1f - progress.value / .18f).coerceIn(0f, 1f)
+        if (flash > 0f) drawRect(Color.White.copy(alpha = flash * .38f))
     }
 }
 
@@ -3485,6 +3722,14 @@ private fun VideoReviewScreen(
             swipeOffset.value > 0f -> currentIndex - 1
             else -> -1
         }
+        suspend fun slideToVideo(target: VideoItem, afterSlide: () -> Unit) {
+            val targetIndex = videos.indexOfFirst { it.uri == target.uri }
+            val direction = if (targetIndex >= currentIndex) -1f else 1f
+            swipeOffset.animateTo(direction * contentHeight, tween(180))
+            currentUri = target.uri
+            afterSlide()
+            swipeOffset.snapTo(0f)
+        }
         if (swipeOffset.value != 0f && swipeTargetIndex in videos.indices) {
             val targetVideo = videos[swipeTargetIndex]
             val targetPlacement = swipeOffset.value + if (swipeOffset.value < 0f) contentHeight else -contentHeight
@@ -3673,15 +3918,17 @@ private fun VideoReviewScreen(
                             Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (isPlaying) "暂停视频" else "播放视频", tint = Color.White)
                         }
                         Button(onClick = {
+                            val video = currentVideo ?: return@Button
                             val nextVideo = videos.getOrNull(currentIndex + 1) ?: videos.getOrNull(currentIndex - 1)
-                            currentUri = nextVideo?.uri
-                            currentVideo?.let(onKeep)
-                        }, modifier = Modifier.width(80.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Ink)) { Text("保留", maxLines = 1) }
+                            if (nextVideo == null) onKeep(video)
+                            else swipeScope.launch { slideToVideo(nextVideo) { onKeep(video) } }
+                        }, modifier = Modifier.width(80.dp).pressFeedback(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Ink)) { Text("保留", maxLines = 1) }
                         Button(onClick = {
+                            val video = currentVideo ?: return@Button
                             val nextVideo = videos.getOrNull(currentIndex + 1) ?: videos.getOrNull(currentIndex - 1)
-                            currentUri = nextVideo?.uri
-                            onStageDelete(currentVideo)
-                        }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF343434), contentColor = Color.White)) {
+                            if (nextVideo == null) onStageDelete(video)
+                            else swipeScope.launch { slideToVideo(nextVideo) { onStageDelete(video) } }
+                        }, modifier = Modifier.weight(1f).pressFeedback(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF343434), contentColor = Color.White)) {
                             Icon(Icons.Filled.DeleteOutline, null)
                             Text("  暂存删除")
                         }
