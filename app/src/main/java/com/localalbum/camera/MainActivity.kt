@@ -2085,15 +2085,19 @@ private fun CategoryPhotosScreen(
     val selectionBounds = remember { mutableStateMapOf<Uri, Rect>() }
     var selectionGridOrigin by remember { mutableStateOf(Offset.Zero) }
     val stagedPhotoUris = remember(stagedPhotos) { stagedPhotos.mapTo(HashSet()) { it.uri } }
-    var previousStagedPhotoUris by remember(category) { mutableStateOf(stagedPhotoUris) }
-    var restoreAnimationUris by remember(category) { mutableStateOf<Set<Uri>>(emptySet()) }
-    LaunchedEffect(category, stagedPhotoUris) {
+    var previousStagedPhotos by remember(category) { mutableStateOf(stagedPhotos) }
+    LaunchedEffect(category) {
         loadingPhotos = true
         val loaded = withContext(Dispatchers.IO) { queryPhotos(context, category) }
         photos = loaded.filterNot { it.uri in stagedPhotoUris }
-        restoreAnimationUris = previousStagedPhotoUris - stagedPhotoUris
-        previousStagedPhotoUris = stagedPhotoUris
+        previousStagedPhotos = stagedPhotos
         loadingPhotos = false
+    }
+    LaunchedEffect(stagedPhotos) {
+        val currentStagedUris = stagedPhotos.mapTo(HashSet()) { it.uri }
+        val restoredPhotos = previousStagedPhotos.filterNot { it.uri in currentStagedUris }
+        photos = (photos + restoredPhotos).distinctBy { it.uri }.filterNot { it.uri in currentStagedUris }
+        previousStagedPhotos = stagedPhotos
     }
     LaunchedEffect(restoreViewerUri, photos) {
         val uri = restoreViewerUri ?: return@LaunchedEffect
@@ -2155,20 +2159,7 @@ private fun CategoryPhotosScreen(
         ) {
             LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), contentPadding = PaddingValues(4.dp)) {
                 items(photos, key = { it.uri.toString() }) { photo ->
-                    val restoring = photo.uri in restoreAnimationUris
-                    val popProgress by animateFloatAsState(if (restoring) 1f else 0f, animationSpec = tween(420), label = "category_restore_pop")
-                    LaunchedEffect(photo.uri, restoring) {
-                        if (restoring) {
-                            delay(450)
-                            restoreAnimationUris = restoreAnimationUris - photo.uri
-                        }
-                    }
-                    PhotoThumb(photo, selected = photo.uri in selected, modifier = Modifier.graphicsLayer {
-                        val progress = if (restoring) popProgress else 1f
-                        alpha = progress
-                        scaleX = .72f + .28f * progress
-                        scaleY = .72f + .28f * progress
-                    }, onBoundsChanged = { rect -> if (rect == null) selectionBounds.remove(photo.uri) else selectionBounds[photo.uri] = rect }, onClick = {
+                    PhotoThumb(photo, selected = photo.uri in selected, onBoundsChanged = { rect -> if (rect == null) selectionBounds.remove(photo.uri) else selectionBounds[photo.uri] = rect }, onClick = {
                         if (selecting) selected = if (photo.uri in selected) selected - photo.uri else selected + photo.uri
                         else viewerIndex = photos.indexOfFirst { it.uri == photo.uri }
                     }, onLongClick = { if (!selecting) viewerIndex = photos.indexOfFirst { it.uri == photo.uri } })
@@ -2362,9 +2353,7 @@ private fun PhotoViewerScreen(
     var autoDeleteDelayMillis by remember { mutableStateOf(1500L) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var expandedImage by remember { mutableStateOf(false) }
-    var stagingPhoto by remember { mutableStateOf<Uri?>(null) }
     var stageInProgress by remember { mutableStateOf(false) }
-    val trashFlight = remember { Animatable(0f) }
     var pendingPhotoMove by remember { mutableStateOf<Pair<PhotoItem, Category>?>(null) }
     val latestOnMove = rememberUpdatedState(onMove)
     LaunchedEffect(initialIndex, photos.size) {
@@ -2383,19 +2372,10 @@ private fun PhotoViewerScreen(
     suspend fun stagePhoto(photo: PhotoItem) {
         if (stageInProgress) return
         stageInProgress = true
-        stagingPhoto = photo.uri
-        trashFlight.snapTo(0f)
-        trashFlight.animateTo(1f, tween(340))
         onStageDelete(photo, true)
         stageInProgress = false
     }
-    LaunchedEffect(currentPhoto?.uri) {
-        expandedImage = false
-        if (currentPhoto?.uri != stagingPhoto) {
-            stagingPhoto = null
-            trashFlight.snapTo(0f)
-        }
-    }
+    LaunchedEffect(currentPhoto?.uri) { expandedImage = false }
     LaunchedEffect(autoPlayEnabled, autoPlaying, autoDeleteDelayMillis, currentPhoto?.uri) {
         if (autoPlayEnabled && autoPlaying) {
             delay(autoDeleteDelayMillis)
@@ -2418,7 +2398,6 @@ private fun PhotoViewerScreen(
                 ZoomablePhotoPageImage(
                     pagePhoto,
                     onLongPress = { expandedImage = true },
-                    trashFlight = if (pagePhoto.uri == stagingPhoto) trashFlight.value else 0f,
                 )
             }
             Column(Modifier.fillMaxSize().padding(WindowInsets.safeDrawing.asPaddingValues()).zIndex(3f)) {
@@ -2601,11 +2580,7 @@ private fun PhotoPageImage(photo: PhotoItem) {
 }
 
 @Composable
-private fun ZoomablePhotoPageImage(
-    photo: PhotoItem,
-    onLongPress: (() -> Unit)? = null,
-    trashFlight: Float = 0f,
-) {
+private fun ZoomablePhotoPageImage(photo: PhotoItem, onLongPress: (() -> Unit)? = null) {
     val context = LocalContext.current
     val bitmapState = produceState<Bitmap?>(initialValue = null, key1 = photo.uri) {
         value = loadPhotoBitmap(context, photo, 4096)
@@ -2641,17 +2616,12 @@ private fun ZoomablePhotoPageImage(
             Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = photo.name,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val flight = trashFlight.coerceIn(0f, 1f)
-                        scaleX = scale * (1f - flight * .72f)
-                        scaleY = scale * (1f - flight * .72f)
-                        translationX = translation.x + flight * 260.dp.toPx()
-                        translationY = translation.y - flight * 460.dp.toPx()
-                        rotationZ = flight * 18f
-                        alpha = 1f - flight
-                    },
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = translation.x
+                    translationY = translation.y
+                },
                 contentScale = ContentScale.Fit,
             )
         }
@@ -2764,7 +2734,6 @@ private fun OrganizePhotosScreen(
     var processedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var restoredGroupPending by remember { mutableStateOf(initialGroupUris != null) }
     var restoredPreviewPending by remember { mutableStateOf(false) }
-    var restoreAnimationUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     LaunchedEffect(visiblePhotos) { onGroupChanged(visiblePhotos) }
     LaunchedEffect(restoreVersion) {
         if (restoreVersion == 0 || initialGroupUris == null) return@LaunchedEffect
@@ -2772,7 +2741,6 @@ private fun OrganizePhotosScreen(
         val restoredUris = restored.mapTo(HashSet()) { it.uri }
         batchPhotos = restored
         visiblePhotos = restored
-        restoreAnimationUris = restoredUris
         processedUris = processedUris - restoredUris
         if (restorePreviewOpen) {
             restoredPreviewPending = true
@@ -2993,20 +2961,7 @@ private fun OrganizePhotosScreen(
             ) {
                 LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), contentPadding = PaddingValues(4.dp)) {
                     items(visiblePhotos, key = { it.uri.toString() }) { photo ->
-                        val restoring = photo.uri in restoreAnimationUris
-                        val popProgress by animateFloatAsState(if (restoring) 1f else 0f, animationSpec = tween(420), label = "trash_restore_pop")
-                        LaunchedEffect(photo.uri, restoring) {
-                            if (restoring) {
-                                delay(450)
-                                restoreAnimationUris = restoreAnimationUris - photo.uri
-                            }
-                        }
-                        PhotoThumb(photo, photo.uri in selected, modifier = Modifier.graphicsLayer {
-                            val progress = if (restoring) popProgress else 1f
-                            alpha = progress
-                            scaleX = .72f + .28f * progress
-                            scaleY = .72f + .28f * progress
-                        }, onBoundsChanged = { rect -> if (rect == null) selectionBounds.remove(photo.uri) else selectionBounds[photo.uri] = rect }, onClick = {
+                        PhotoThumb(photo, photo.uri in selected, onBoundsChanged = { rect -> if (rect == null) selectionBounds.remove(photo.uri) else selectionBounds[photo.uri] = rect }, onClick = {
                             if (selecting) selected = if (photo.uri in selected) selected - photo.uri else selected + photo.uri
                             else viewerIndex = visiblePhotos.indexOfFirst { it.uri == photo.uri }
                         }, onLongClick = { if (!selecting) viewerIndex = visiblePhotos.indexOfFirst { it.uri == photo.uri } })
@@ -3125,13 +3080,11 @@ private fun PhotoDeleteGameScreen(
     var roundReviewedCount by remember { mutableStateOf(0) }
     val flyingPhotos = remember { mutableStateMapOf<Uri, Triple<PhotoItem, Rect, Offset>>() }
     var cutDirection by remember { mutableStateOf(Offset(1f, -1f)) }
-    var restoreAnimationUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     LaunchedEffect(batch) { onGroupChanged(batch) }
     LaunchedEffect(restoreVersion) {
         if (restoreVersion == 0 || initialBatchUris == null) return@LaunchedEffect
         batch = restoredBatch
         remaining = photos.filterNot { it.uri in restoredBatchUris }
-        restoreAnimationUris = restoredBatchUris
         roundReviewedCount = 0
         if (restoreViewerUri != null) {
             val index = restoredBatch.indexOfFirst { it.uri.toString() == restoreViewerUri }
@@ -3365,14 +3318,6 @@ BackHandler(onBack = onBack)
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(batch, key = { it.uri.toString() }) { photo ->
-                            val restoring = photo.uri in restoreAnimationUris
-                            val restoreProgress by animateFloatAsState(if (restoring) 1f else 0f, animationSpec = tween(420), label = "game_restore_pop")
-                            LaunchedEffect(photo.uri, restoring) {
-                                if (restoring) {
-                                    delay(450)
-                                    restoreAnimationUris = restoreAnimationUris - photo.uri
-                                }
-                            }
                             val bitmapState = produceState<Bitmap?>(initialValue = null, key1 = photo.uri) {
                                 value = loadPhotoBitmap(context, photo, 720)
                             }
@@ -3382,11 +3327,6 @@ BackHandler(onBack = onBack)
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(0.86f)
-                                    .graphicsLayer {
-                                        alpha = if (restoring) restoreProgress else 1f
-                                        scaleX = if (restoring) .72f + .28f * restoreProgress else 1f
-                                        scaleY = if (restoring) .72f + .28f * restoreProgress else 1f
-                                    }
                                     .onGloballyPositioned { cardBounds[photo.uri] = it.boundsInRoot() }
                                     .combinedClickable(
                                         onClick = { comboCount = 0; stage(listOf(photo)) },
