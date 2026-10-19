@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.view.View
 import android.widget.RemoteViews
 
 internal object CategoryCaptureWidget {
@@ -43,6 +44,12 @@ internal object CategoryCaptureWidget {
         val hasConfirmedCategory = selectedCategory != null && context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getBoolean("category_confirmed_$widgetId", false)
         val views = RemoteViews(context.packageName, R.layout.category_capture_widget)
+        val options = manager.getAppWidgetOptions(widgetId)
+        val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+        views.setViewVisibility(
+            R.id.widget_category_action,
+            if (minHeight in 1 until 68) View.GONE else View.VISIBLE,
+        )
         views.setImageViewResource(R.id.widget_icon, R.drawable.ic_category_camera)
         views.setTextViewText(
             R.id.widget_category_action,
@@ -88,8 +95,20 @@ internal object CategoryCaptureWidget {
 }
 
 class CategoryCaptureWidgetProvider : AppWidgetProvider() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            CategoryCaptureWidget.updateAll(context)
+        } else {
+            super.onReceive(context, intent)
+        }
+    }
+
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         ids.forEach { CategoryCaptureWidget.update(context, manager, it) }
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, widgetId: Int, newOptions: android.os.Bundle) {
+        CategoryCaptureWidget.update(context, manager, widgetId)
     }
 
     override fun onDeleted(context: Context, ids: IntArray) = CategoryCaptureWidget.delete(context, ids)
