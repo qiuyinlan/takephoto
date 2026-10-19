@@ -21,7 +21,7 @@ internal object CategoryCaptureWidget {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString("category_$widgetId", categoryName)
-            .putBoolean("category_confirmed_$widgetId", false)
+            .putBoolean("category_confirmed_$widgetId", true)
             .apply()
     }
 
@@ -63,15 +63,14 @@ internal object CategoryCaptureWidget {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         }
-        val selectIntent = intentFor(ACTION_SELECT_CATEGORY, "select")
-        val captureIntent = if (hasConfirmedCategory) {
+        val widgetIntent = if (hasConfirmedCategory) {
             intentFor(ACTION_CAPTURE, "capture", selectedCategory)
         } else {
             intentFor(ACTION_SELECT_CATEGORY, "select")
         }
-        views.setOnClickPendingIntent(R.id.widget_root, selectIntent)
-        views.setOnClickPendingIntent(R.id.widget_category_action, selectIntent)
-        views.setOnClickPendingIntent(R.id.widget_icon, captureIntent)
+        views.setOnClickPendingIntent(R.id.widget_root, widgetIntent)
+        views.setOnClickPendingIntent(R.id.widget_category_action, widgetIntent)
+        views.setOnClickPendingIntent(R.id.widget_icon, widgetIntent)
         manager.updateAppWidget(widgetId, views)
     }
 

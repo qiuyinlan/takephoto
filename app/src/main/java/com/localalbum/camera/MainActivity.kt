@@ -411,7 +411,17 @@ private fun AlbumCameraApp() {
         val widgetId = launch.getIntExtra(CategoryCaptureWidget.WIDGET_ID_EXTRA, AppWidgetManager.INVALID_APPWIDGET_ID)
         when (launch.getStringExtra(CategoryCaptureWidget.ACTION_EXTRA)) {
             CategoryCaptureWidget.ACTION_SELECT_CATEGORY -> {
-                if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) pendingWidgetCategoryId = widgetId
+                val savedName = if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) CategoryCaptureWidget.savedCategory(context, widgetId) else null
+                val category = categories.firstOrNull { it.name == savedName }
+                if (category != null) {
+                    selectedCategory = category.name
+                    screen = AppScreen.HOME
+                    cameraOpen = true
+                    CategoryCaptureWidget.confirmCategory(context, widgetId, category.name)
+                    CategoryCaptureWidget.updateAll(context)
+                } else if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    pendingWidgetCategoryId = widgetId
+                }
             }
             CategoryCaptureWidget.ACTION_CAPTURE -> {
                 val savedName = if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) CategoryCaptureWidget.savedCategory(context, widgetId) else null
@@ -420,9 +430,9 @@ private fun AlbumCameraApp() {
                 if (category == null && widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                     pendingWidgetCategoryId = widgetId
                 } else if (category != null) {
-                val intent = Intent("android.media.action.IMAGE_CAPTURE")
-                cameraAppOptions = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-                cameraChoiceCategory = category
+                    selectedCategory = category.name
+                    screen = AppScreen.HOME
+                    cameraOpen = true
                 }
             }
         }
@@ -1754,10 +1764,12 @@ private fun CameraScreen(
         if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
-    DisposableEffect(hasPermission, category.name, previewView, lensFacing) {
+    DisposableEffect(hasPermission, previewView, lensFacing) {
         val view = previewView
         if (hasPermission && view != null) {
             var disposed = false
+            var previewUseCase: Preview? = null
+            var imageCaptureUseCase: ImageCapture? = null
             val providerFuture = ProcessCameraProvider.getInstance(context)
             val listener = Runnable {
                 try {
@@ -1766,6 +1778,8 @@ private fun CameraScreen(
                     canSwitchCamera = provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) && provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
                     val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
                     val imageCapture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
+                    previewUseCase = preview
+                    imageCaptureUseCase = imageCapture
                     provider.unbindAll()
                     val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
                     provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
@@ -1779,7 +1793,16 @@ private fun CameraScreen(
             onDispose {
                 disposed = true
                 capture = null
-                if (providerFuture.isDone) runCatching { providerFuture.get().unbindAll() }
+                if (providerFuture.isDone) {
+                    val provider = runCatching { providerFuture.get() }.getOrNull()
+                    val useCases = listOfNotNull(previewUseCase, imageCaptureUseCase).toTypedArray()
+                    if (provider != null && useCases.isNotEmpty()) {
+                        Handler(Looper.getMainLooper()).postDelayed(
+                            { runCatching { provider.unbind(*useCases) } },
+                            120L,
+                        )
+                    }
+                }
             }
         } else {
             onDispose { }
