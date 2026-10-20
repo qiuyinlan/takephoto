@@ -66,6 +66,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyColumn
@@ -101,6 +103,7 @@ import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Home
@@ -157,9 +160,11 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -198,9 +203,11 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val Ink = Color(0xFF1C2421)
-private val Moss = Color(0xFF315D4A)
-private val Mint = Color(0xFFE4F0E8)
-private val Paper = Color(0xFFF5F7F4)
+private val Moss = Color(0xFF6C8F4A)
+private val Mint = Color(0xFFEAF3D3)
+private val Lime = Color(0xFFD8F36A)
+private val Sky = Color(0xFFDDEEF0)
+private val Paper = Color(0xFFF7F8F5)
 private val Muted = Color(0xFF707A74)
 
 internal data class Category(val name: String, val folderUri: String? = null)
@@ -1436,6 +1443,26 @@ private fun Modifier.pressFeedback(): Modifier = composed {
     }.graphicsLayer { scaleX = scale.value; scaleY = scale.value }
 }
 
+@Composable
+private fun Modifier.buttonFeedback(interactionSource: MutableInteractionSource, tint: Color): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) .965f else 1f, tween(110), label = "button_scale")
+    val elevation by animateDpAsState(if (pressed) 1.dp else 7.dp, tween(140), label = "button_elevation")
+    val shadowAlpha by animateFloatAsState(if (pressed) .07f else .20f, tween(140), label = "button_shadow_alpha")
+    return this
+        .shadow(
+            elevation = elevation,
+            shape = RoundedCornerShape(15.dp),
+            ambientColor = tint.copy(alpha = shadowAlpha * .45f),
+            spotColor = tint.copy(alpha = shadowAlpha),
+        )
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            translationY = if (pressed) 1.5.dp.toPx() else 0f
+        }
+}
+
 private fun showActionFeedback(context: Context, message: String) {
     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }
@@ -1450,6 +1477,49 @@ private fun sharePhoto(context: Context, photo: PhotoItem) {
     }
     runCatching { context.startActivity(Intent.createChooser(shareIntent, "分享照片")) }
         .onFailure { Toast.makeText(context, "无法分享这张照片", Toast.LENGTH_SHORT).show() }
+}
+
+@Composable
+private fun CountBadgeIconButton(count: Int, contentDescription: String, onClick: () -> Unit) {
+    Box(Modifier.size(48.dp)) {
+        IconButton(onClick = onClick, modifier = Modifier.fillMaxSize()) {
+            Icon(Icons.Filled.DeleteOutline, contentDescription = contentDescription, tint = Moss)
+        }
+        Surface(color = Lime, shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(18.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(count.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Ink, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NextGroupButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(46.dp).buttonFeedback(interactionSource, Color(0xFFFFC107)),
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(15.dp),
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
+            Surface(color = Color(0xFFD79E00), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+                }
+            }
+            Text(label, maxLines = 1, fontWeight = FontWeight.Bold)
+        }
+    }
 }
 
 @Composable
@@ -1473,8 +1543,12 @@ private fun HomeScreen(
     onVideos: () -> Unit,
     onVideoTrash: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val organizeInteraction = remember { MutableInteractionSource() }
+    val videoInteraction = remember { MutableInteractionSource() }
+    val weeklyInteraction = remember { MutableInteractionSource() }
     Scaffold(containerColor = Paper, bottomBar = {
-        NavigationBar(containerColor = Color.White) {
+        NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
             NavigationBarItem(selected = true, onClick = {}, icon = { Icon(Icons.Filled.Home, "首页") }, label = { Text("首页") })
             NavigationBarItem(selected = false, onClick = onMore, icon = { Icon(Icons.Filled.MoreHoriz, "更多") }, label = { Text("更多") })
         }
@@ -1484,78 +1558,93 @@ private fun HomeScreen(
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item {
-                    Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("分类相机", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Ink)
-                            Text("先选分类，再查看或拍摄", style = MaterialTheme.typography.bodyMedium, color = Muted, modifier = Modifier.padding(top = 5.dp))
+                            Text("把照片，放回故事里", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Ink)
+                            Text("分类相机 · 本地影像整理", style = MaterialTheme.typography.labelMedium, color = Muted, modifier = Modifier.padding(top = 4.dp))
                         }
-                        Surface(shape = CircleShape, color = Mint, modifier = Modifier.size(48.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.PhotoLibrary, contentDescription = "本地相册", tint = Moss, modifier = Modifier.size(21.dp))
-                            }
-                        }
-                    }
-                }
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onOrganize, enabled = !organizeLoading, modifier = Modifier.weight(1f).pressFeedback(), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink)) {
-                            Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text(if (organizeLoading) "  正在读取照片..." else "  整理照片")
-                        }
-                        IconButton(onClick = onTrash, modifier = Modifier.size(48.dp)) {
-                            Box {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "删除暂存区", tint = Moss)
-                                Surface(color = Color(0xFFFFC107), shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(16.dp)) {
-                                    Box(contentAlignment = Alignment.Center) { Text(trashCount.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Ink) }
-                                }
-                            }
+                        IconButton(
+                            onClick = onShoot,
+                            modifier = Modifier.size(46.dp),
+                            colors = IconButtonDefaults.iconButtonColors(containerColor = Lime, contentColor = Ink),
+                        ) {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = "拍一张", modifier = Modifier.size(21.dp))
                         }
                     }
                 }
                 item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onVideos, modifier = Modifier.weight(1f).pressFeedback(), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Moss, contentColor = Color.White)) {
-                            Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("  整理视频")
-                        }
-                        IconButton(onClick = onVideoTrash, modifier = Modifier.size(48.dp)) {
-                            Box {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "视频删除暂存区", tint = Moss)
-                                Surface(color = Color(0xFFFFC107), shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(16.dp)) {
-                                    Box(contentAlignment = Alignment.Center) { Text(videoTrashCount.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Ink) }
+                        Button(
+                            onClick = onOrganize,
+                            enabled = !organizeLoading,
+                            modifier = Modifier.weight(1f).height(52.dp).buttonFeedback(organizeInteraction, Moss),
+                            interactionSource = organizeInteraction,
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            shape = RoundedCornerShape(15.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Ink),
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
+                                Surface(color = Color(0xFFC4D99C), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
                                 }
+                                Text(if (organizeLoading) "读取中" else "整理照片", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
                             }
                         }
+                        CountBadgeIconButton(count = trashCount, contentDescription = "删除暂存区", onClick = onTrash)
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Surface(onClick = onVideos, interactionSource = videoInteraction, color = Sky, shape = RoundedCornerShape(15.dp), modifier = Modifier.weight(1f).height(52.dp).buttonFeedback(videoInteraction, Sky)) {
+                            Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
+                                Surface(color = Color(0xFFAFCFD2), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.VideoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+                                }
+                                Text("整理视频", color = Ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                        CountBadgeIconButton(count = videoTrashCount, contentDescription = "视频删除暂存区", onClick = onVideoTrash)
                     }
                 }
                 item {
                     Button(
                         onClick = onOrganizeWeek,
                         enabled = !organizeLoading,
-                        modifier = Modifier.fillMaxWidth().pressFeedback(),
-                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().height(52.dp).buttonFeedback(weeklyInteraction, Moss),
+                        interactionSource = weeklyInteraction,
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        shape = RoundedCornerShape(15.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Moss),
                     ) {
-                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("  整理本周照片（$weeklyPhotoCount 张）")
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
+                            Surface(color = Color(0xFFC4D99C), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                                Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+                            }
+                            Text("整理本周照片（$weeklyPhotoCount 张）", color = Ink, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
                     }
                 }
                 item {
-                    Button(onClick = onImport, modifier = Modifier.fillMaxWidth().pressFeedback(), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = Moss)) {
+                    Button(onClick = onImport, modifier = Modifier.fillMaxWidth().pressFeedback(), shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = Moss)) {
                         Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Text("  导入一个/多个手机图片子文件夹")
                     }
                 }
                 item {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("我的分类", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text("你的相册", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink)
+                            Text("按分类收好每一段记忆", style = MaterialTheme.typography.labelSmall, color = Muted)
+                        }
                         Text("${categories.size} 个", style = MaterialTheme.typography.labelMedium, color = Muted)
                         IconButton(onClick = onAdd) { Icon(Icons.Filled.Add, contentDescription = "新建分类", tint = Moss) }
                     }
@@ -1572,6 +1661,7 @@ private fun HomeScreen(
                 } else {
                     items(categories, key = { it.name }) { category ->
                         CategoryRow(
+                            context = context,
                             category = category,
                             selected = category.name == selectedCategory,
                             canDelete = categories.size > 1,
@@ -1607,14 +1697,14 @@ private fun MoreScreen(
     BackHandler(onBack = onHome)
     val totalBytes = storage.photoBytes + storage.videoBytes
     Scaffold(containerColor = Paper, bottomBar = {
-        NavigationBar(containerColor = Color.White) {
+        NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
             NavigationBarItem(selected = false, onClick = onHome, icon = { Icon(Icons.Filled.Home, "首页") }, label = { Text("首页") })
             NavigationBarItem(selected = true, onClick = {}, icon = { Icon(Icons.Filled.MoreHoriz, "更多") }, label = { Text("更多") })
         }
     }) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
@@ -1622,7 +1712,7 @@ private fun MoreScreen(
                 Text("查看本机相册的整理记录和空间占用", style = MaterialTheme.typography.bodyMedium, color = Muted, modifier = Modifier.padding(top = 5.dp))
             }
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp)) {
                         Text("整理数据", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Ink)
                         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1635,7 +1725,7 @@ private fun MoreScreen(
                 }
             }
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp)) {
                         Text("媒体总览", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Ink)
                         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1661,7 +1751,7 @@ private fun MoreScreen(
 
 @Composable
 private fun StatValue(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(color = Mint, shape = RoundedCornerShape(8.dp), modifier = modifier) {
+    Surface(color = Mint, shape = RoundedCornerShape(12.dp), modifier = modifier) {
         Column(Modifier.padding(14.dp)) {
             Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Moss)
             Text(label, style = MaterialTheme.typography.labelMedium, color = Muted, modifier = Modifier.padding(top = 3.dp))
@@ -1671,7 +1761,7 @@ private fun StatValue(label: String, value: String, modifier: Modifier = Modifie
 
 @Composable
 private fun StorageValue(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(color = Paper, shape = RoundedCornerShape(8.dp), modifier = modifier) {
+    Surface(color = Sky, shape = RoundedCornerShape(12.dp), modifier = modifier) {
         Column(Modifier.padding(14.dp)) {
             Text(label, style = MaterialTheme.typography.labelMedium, color = Muted)
             Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.padding(top = 5.dp))
@@ -1680,31 +1770,43 @@ private fun StorageValue(label: String, value: String, modifier: Modifier = Modi
 }
 
 @Composable
-private fun CategoryRow(category: Category, selected: Boolean, canDelete: Boolean, onClick: () -> Unit, onDelete: () -> Unit, onShoot: () -> Unit) {
+private fun CategoryRow(context: Context, category: Category, selected: Boolean, canDelete: Boolean, onClick: () -> Unit, onDelete: () -> Unit, onShoot: () -> Unit) {
+    val coverPhoto by produceState<PhotoItem?>(initialValue = null, key1 = category) {
+        value = withContext(Dispatchers.IO) { queryPhotos(context, category).firstOrNull() }
+    }
+    val coverBitmap by produceState<Bitmap?>(initialValue = null, key1 = coverPhoto?.uri) {
+        value = coverPhoto?.let { loadPhotoBitmap(context, it, 240) }
+    }
     Surface(
         onClick = onClick,
-        color = if (selected) Mint else Color.White,
-        shape = RoundedCornerShape(8.dp),
+        color = Color.White,
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth().pressFeedback(),
     ) {
-        Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(color = if (selected) Color.White.copy(alpha = .78f) else Paper, shape = RoundedCornerShape(7.dp), modifier = Modifier.size(40.dp)) {
+        Row(Modifier.padding(start = 8.dp, end = 5.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(color = if (selected) Mint else Paper, shape = RoundedCornerShape(10.dp), modifier = Modifier.size(width = 62.dp, height = 54.dp)) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = Moss, modifier = Modifier.size(20.dp))
+                    if (coverBitmap != null) {
+                        Image(coverBitmap!!.asImageBitmap(), contentDescription = "${category.name} 相册封面", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    } else {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Moss, modifier = Modifier.size(21.dp))
+                    }
                 }
             }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(category.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Ink)
-                Text(category.displayLocation(), style = MaterialTheme.typography.labelSmall, color = Muted)
+                Text(category.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Ink)
+                Text(category.displayLocation(), style = MaterialTheme.typography.labelSmall, color = Muted, maxLines = 1)
             }
             if (selected) {
-                Text("已选", style = MaterialTheme.typography.labelSmall, color = Moss, modifier = Modifier.padding(horizontal = 8.dp))
+                Surface(color = Lime, shape = CircleShape) {
+                    Text("当前", style = MaterialTheme.typography.labelSmall, color = Ink, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
+                }
             }
-            IconButton(onClick = onShoot, modifier = Modifier.zIndex(1f)) {
-                Icon(Icons.Filled.CameraAlt, contentDescription = "拍摄到 ${category.name}", tint = Moss, modifier = Modifier.size(20.dp))
+            IconButton(onClick = onShoot, modifier = Modifier.zIndex(1f).size(42.dp)) {
+                Icon(Icons.Filled.CameraAlt, contentDescription = "拍摄到 ${category.name}", tint = Moss, modifier = Modifier.size(19.dp))
             }
             if (canDelete) {
-                IconButton(onClick = onDelete) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(42.dp)) {
                     Icon(Icons.Filled.DeleteOutline, contentDescription = "删除分类 ${category.name}", tint = Muted, modifier = Modifier.size(20.dp))
                 }
             }
@@ -2112,11 +2214,11 @@ private fun CategoryPhotosScreen(
     }
     BackHandler(onBack = onBack)
     Scaffold(containerColor = Paper, topBar = {
-        Row(Modifier.fillMaxWidth().padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             Column(Modifier.weight(1f)) {
                 Text(category.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("${photos.size} 张照片", style = MaterialTheme.typography.labelSmall, color = Muted)
+                Text("${photos.size} 张 · 分类相册", style = MaterialTheme.typography.labelSmall, color = Muted)
             }
             IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Moss else Muted) }
             IconButton(onClick = {
@@ -2148,7 +2250,10 @@ private fun CategoryPhotosScreen(
             IconButton(onClick = { selecting = !selecting; selected = emptySet() }) {
                 Icon(if (selecting) Icons.Filled.Close else Icons.Filled.CheckBox, if (selecting) "取消选择" else "选择照片", tint = Moss)
             }
-            TextButton(onClick = onShoot) { Text("拍摄") }
+            TextButton(onClick = onShoot, shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.textButtonColors(contentColor = Ink)) {
+                Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = Ink, modifier = Modifier.size(17.dp))
+                Text(" 拍摄")
+            }
         }
     }) { p ->
         if (loadingPhotos) Box(Modifier.fillMaxSize().padding(p), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Moss) }
@@ -2160,7 +2265,13 @@ private fun CategoryPhotosScreen(
                     selected = if (shouldSelect) selected + uri else selected - uri
                 },
         ) {
-            LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), contentPadding = PaddingValues(4.dp)) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 5.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 items(photos, key = { it.uri.toString() }) { photo ->
                     PhotoThumb(photo, selected = photo.uri in selected, onBoundsChanged = { rect -> if (rect == null) selectionBounds.remove(photo.uri) else selectionBounds[photo.uri] = rect }, onClick = {
                         if (selecting) selected = if (photo.uri in selected) selected - photo.uri else selected + photo.uri
@@ -2281,7 +2392,7 @@ private fun PhotoThumb(
     DisposableEffect(photo.uri) {
         onDispose { onBoundsChanged?.invoke(null) }
     }
-    Box(modifier.padding(2.dp).size(120.dp).onGloballyPositioned { coordinates -> onBoundsChanged?.invoke(coordinates.boundsInRoot()) }.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
+    Box(modifier.padding(2.dp).fillMaxWidth().aspectRatio(1f).onGloballyPositioned { coordinates -> onBoundsChanged?.invoke(coordinates.boundsInRoot()) }.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         val bitmap: Bitmap? = bitmapState.value
         if (bitmap != null) Image(bitmap = bitmap.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (selected) {
@@ -2845,8 +2956,8 @@ private fun OrganizePhotosScreen(
                     if (modeMenuExpanded) {
                         AlertDialog(
                             onDismissRequest = { modeMenuExpanded = false },
-                            containerColor = Color(0xFF173326),
-                            title = { Text("选择整理方式", color = Color.White, fontWeight = FontWeight.Bold) },
+                            containerColor = Mint,
+                            title = { Text("选择整理方式", color = Ink, fontWeight = FontWeight.Bold) },
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     listOf("普通整理" to true, "游戏删照片" to false).forEach { (label, selected) ->
@@ -2855,7 +2966,7 @@ private fun OrganizePhotosScreen(
                                                 if (!selected) onGameModeChange(true)
                                                 modeMenuExpanded = false
                                             },
-                                            color = if (selected) Color(0xFF315D4A) else Color(0xFF223D30),
+                                            color = if (selected) Color(0xFFD8E8B8) else Color.White,
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier.fillMaxWidth().pressFeedback(),
                                         ) {
@@ -2864,14 +2975,14 @@ private fun OrganizePhotosScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Column(Modifier.weight(1f)) {
-                                                    Text(label, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                                    Text(label, color = Ink, fontWeight = FontWeight.SemiBold)
                                                     Text(
                                                         if (selected) "当前模式" else "像切片游戏一样快速清理",
-                                                        color = Color.White.copy(alpha = .68f),
+                                                        color = Muted,
                                                         style = MaterialTheme.typography.labelSmall,
                                                     )
                                                 }
-                                                if (selected) Icon(Icons.Filled.Check, "当前模式", tint = Color(0xFFFFC107))
+                                                if (selected) Icon(Icons.Filled.Check, "当前模式", tint = Moss)
                                             }
                                         }
                                     }
@@ -2947,7 +3058,8 @@ private fun OrganizePhotosScreen(
                 IconButton(onClick = { selecting = !selecting; selected = emptySet() }) { Icon(if (selecting) Icons.Filled.Close else Icons.Filled.CheckBox, if (selecting) "取消选择" else "选择照片", tint = Moss) }
             }
             if (!weeklyMode && mode == MODE_RANDOM) {
-                Button(
+                NextGroupButton(
+                    label = "下一组",
                     onClick = {
                         val nextBatch = sourcePhotos.filterNot { it.uri in processedUris }.shuffled().take(count)
                         batchPhotos = nextBatch
@@ -2955,11 +3067,8 @@ private fun OrganizePhotosScreen(
                         selected = emptySet()
                     },
                     enabled = remainingCount > 0,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(40.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text("\u4e0b\u4e00\u7ec4", maxLines = 1)
-                }
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
             if (visiblePhotos.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("没有找到可整理的照片", color = Muted) }
             else Box(
@@ -3155,7 +3264,7 @@ private fun PhotoDeleteGameScreen(
         }
     }
 BackHandler(onBack = onBack)
-    Scaffold(containerColor = Color(0xFF10251D), topBar = {
+    Scaffold(containerColor = Color(0xFF1C211F), topBar = {
         Row(
             Modifier.fillMaxWidth().padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -3168,8 +3277,8 @@ BackHandler(onBack = onBack)
                 if (modeMenuExpanded) {
                     AlertDialog(
                         onDismissRequest = { modeMenuExpanded = false },
-                        containerColor = Color(0xFF173326),
-                        title = { Text("选择整理方式", color = Color.White, fontWeight = FontWeight.Bold) },
+                        containerColor = Mint,
+                        title = { Text("选择整理方式", color = Ink, fontWeight = FontWeight.Bold) },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 listOf("普通整理" to false, "切片游戏" to true).forEach { (label, selected) ->
@@ -3178,7 +3287,7 @@ BackHandler(onBack = onBack)
                                             if (!selected) onExitGame()
                                             modeMenuExpanded = false
                                         },
-                                        color = if (selected) Color(0xFF315D4A) else Color(0xFF223D30),
+                                        color = if (selected) Color(0xFFD8E8B8) else Color.White,
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
@@ -3187,14 +3296,14 @@ BackHandler(onBack = onBack)
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Column(Modifier.weight(1f)) {
-                                                Text(label, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                                Text(label, color = Ink, fontWeight = FontWeight.SemiBold)
                                                 Text(
                                                     if (selected) "当前模式" else "逐张查看和整理照片",
-                                                    color = Color.White.copy(alpha = .68f),
+                                                    color = Muted,
                                                     style = MaterialTheme.typography.labelSmall,
                                                 )
                                             }
-                                            if (selected) Icon(Icons.Filled.Check, "当前模式", tint = Color(0xFFFFC107))
+                                            if (selected) Icon(Icons.Filled.Check, "当前模式", tint = Moss)
                                         }
                                     }
                                 }
@@ -3231,13 +3340,12 @@ BackHandler(onBack = onBack)
                     }
                 }
             }
-            Button(
+            NextGroupButton(
+                label = "下一组",
                 onClick = { batch = remaining.shuffled().take(roundSize) },
                 enabled = remaining.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp).height(40.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            ) { Text("下一组", maxLines = 1) }
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            )
             if (batch.isEmpty()) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text(
@@ -3332,7 +3440,7 @@ BackHandler(onBack = onBack)
                                 value = loadPhotoBitmap(context, photo, 720)
                             }
                             Surface(
-                                color = Color(0xFF234A39),
+                                color = Color(0xFF414A3A),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -3569,7 +3677,7 @@ private fun VideoPoster(video: VideoItem) {
     val bitmapState = produceState<Bitmap?>(initialValue = VideoThumbnailCache.get(video.uri.toString()), key1 = video.uri) {
         value = withContext(Dispatchers.IO) { loadVideoThumbnail(context, video) }
     }
-    Box(Modifier.fillMaxSize().background(Color(0xFF17211D)), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF202422)), contentAlignment = Alignment.Center) {
         bitmapState.value?.let { bitmap ->
             Image(bitmap.asImageBitmap(), contentDescription = video.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
@@ -3605,7 +3713,7 @@ private fun VideoThumb(video: VideoItem, onClick: () -> Unit) {
     }
     Surface(
         onClick = onClick,
-        color = Color(0xFF17211D),
+        color = Color(0xFF202422),
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier.fillMaxWidth().aspectRatio(0.82f),
     ) {
@@ -3783,12 +3891,12 @@ private fun VideoOrganizerScreen(
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("共 ${visibleVideos.size} 个，点击视频预览", style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.weight(1f))
                 if (mode == MODE_RANDOM) {
-                    Button(
+                    NextGroupButton(
+                        label = if (remainingCount > 0) "下一组" else "本轮已完成",
                         onClick = { visibleVideos = sourceVideos.filterNot { it.uri in processedUris }.shuffled().take(count) },
                         enabled = remainingCount > 0,
-                        modifier = Modifier.height(38.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    ) { Text(if (remainingCount > 0) "下一组" else "本轮已完成") }
+                        modifier = Modifier.width(142.dp),
+                    )
                 }
             }
             if (visibleVideos.isEmpty()) {
