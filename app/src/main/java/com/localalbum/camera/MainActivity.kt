@@ -74,6 +74,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -103,6 +105,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.PlayArrow
@@ -167,11 +170,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -216,7 +220,6 @@ private val BadgeGreen = Color(0xFF6D9652)
 private val PhotoActionBrush = Brush.verticalGradient(listOf(Color.White, Color(0xFFF4F8EE), Color(0xFFE5EFD8)))
 private val VideoActionBrush = Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F7F5), Color(0xFFDCEBE7)))
 private val NextGroupBrush = Brush.verticalGradient(listOf(Color(0xFFFAFCF8), Color(0xFFEAF2E6), Color(0xFFDDEBD9)))
-private val HomeActionPanelBrush = Brush.verticalGradient(listOf(Color(0xFFF4F8F0), Color(0xFFEAF2E4), Color(0xFFE3EDDD)))
 
 internal data class Category(val name: String, val folderUri: String? = null)
 private data class ImportFolder(val name: String, val uri: Uri, val imageCount: Int)
@@ -1507,6 +1510,41 @@ private fun CountBadgeIconButton(count: Int, contentDescription: String, onClick
 }
 
 @Composable
+private fun BatchCountSelector(
+    label: String,
+    countText: String,
+    unit: String,
+    onCountTextChange: (String) -> Unit,
+) {
+    val count = countText.toIntOrNull()?.coerceIn(1, 500) ?: 20
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.weight(1f))
+        Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.border(1.dp, Mint, RoundedCornerShape(12.dp))) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { onCountTextChange((count - 1).coerceAtLeast(1).toString()) }, modifier = Modifier.size(42.dp)) {
+                    Icon(Icons.Filled.Remove, contentDescription = "减少数量", tint = Moss, modifier = Modifier.size(18.dp))
+                }
+                BasicTextField(
+                    value = countText,
+                    onValueChange = { onCountTextChange(it.filter(Char::isDigit).take(3)) },
+                    singleLine = true,
+                    modifier = Modifier.width(48.dp),
+                    textStyle = MaterialTheme.typography.titleSmall.copy(color = Ink, textAlign = TextAlign.Center),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                Text(unit, style = MaterialTheme.typography.bodySmall, color = Muted)
+                IconButton(onClick = { onCountTextChange((count + 1).coerceAtMost(500).toString()) }, modifier = Modifier.size(42.dp)) {
+                    Icon(Icons.Filled.Add, contentDescription = "增加数量", tint = Moss, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun NextGroupButton(
     label: String,
     onClick: () -> Unit,
@@ -1528,7 +1566,7 @@ private fun NextGroupButton(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-            Surface(color = Color(0xFF789C70), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+            Surface(color = Color(0xFF789C70), shape = RoundedCornerShape(9.dp), modifier = Modifier.size(32.dp)) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.SkipNext, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
                 }
@@ -1579,7 +1617,7 @@ private fun HomeScreen(
             ) {
                 item {
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(HomeActionPanelBrush).padding(12.dp),
+                        Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Row(Modifier.padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2128,7 +2166,22 @@ private object StatsStore {
     }
 }
 
-private fun Category.displayLocation(): String = folderUri?.let { "已选择的手机文件夹" } ?: "DCIM/$name"
+private fun Category.displayLocation(): String {
+    val selectedFolder = folderUri ?: return "DCIM/$name"
+    val uri = Uri.parse(selectedFolder)
+    val documentId = runCatching { DocumentsContract.getTreeDocumentId(uri) }
+        .recoverCatching { DocumentsContract.getDocumentId(uri) }
+        .getOrNull()
+        ?: return selectedFolder
+    val parts = documentId.split(':', limit = 2)
+    if (parts.size != 2) return documentId
+    val root = when (parts[0].lowercase(Locale.ROOT)) {
+        "primary", "external_primary" -> "/storage/emulated/0"
+        else -> "/storage/${parts[0]}"
+    }
+    val relativePath = parts[1].trim('/')
+    return if (relativePath.isEmpty()) root else "$root/$relativePath"
+}
 
 private object ReviewedStore {
     private const val PREFS = "reviewed_media"
@@ -3028,11 +3081,7 @@ private fun OrganizePhotosScreen(
                 }
             }
             if (!weeklyMode && mode == MODE_RANDOM) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("本次整理", style = MaterialTheme.typography.bodySmall, color = Muted)
-                    OutlinedTextField(value = countText, onValueChange = { countText = it.filter(Char::isDigit).take(3) }, singleLine = true, modifier = Modifier.padding(start = 8.dp).width(72.dp).height(50.dp))
-                    Text("张", style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(start = 6.dp))
-                }
+                BatchCountSelector("本次整理", countText, "张") { countText = it }
             } else if (!weeklyMode && monthOptions.isNotEmpty()) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(monthOptions) { month ->
@@ -3709,7 +3758,7 @@ private fun loadVideoThumbnail(context: Context, video: VideoItem): Bitmap? {
 }
 
 @Composable
-private fun VideoThumb(video: VideoItem, onClick: () -> Unit) {
+private fun VideoThumb(video: VideoItem, selecting: Boolean, selected: Boolean, onClick: () -> Unit) {
     val context = LocalContext.current
     val bitmapState = produceState<Bitmap?>(initialValue = null, key1 = video.uri) {
         value = withContext(Dispatchers.IO) { loadVideoThumbnail(context, video) }
@@ -3729,6 +3778,22 @@ private fun VideoThumb(video: VideoItem, onClick: () -> Unit) {
                     Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
                     Text(video.name, color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f).padding(start = 4.dp))
                     Text(formatDuration(video.durationMillis), color = Color.White.copy(alpha = .8f), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (selecting) {
+                Surface(
+                    color = if (selected) Moss else Color.Black.copy(alpha = .48f),
+                    shape = RoundedCornerShape(7.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (selected) Icons.Filled.Check else Icons.Filled.RadioButtonUnchecked,
+                            contentDescription = if (selected) "已选择" else "未选择",
+                            tint = Color.White,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
                 }
             }
         }
@@ -3757,6 +3822,8 @@ private fun VideoOrganizerScreen(
     val sourceVideos = remember(initialGroupUris, videos) { videos }
     var mode by rememberSaveable { mutableStateOf(MODE_RANDOM) }
     var countText by rememberSaveable { mutableStateOf("20") }
+    var selecting by remember { mutableStateOf(false) }
+    var selectedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var selectedMonth by remember { mutableStateOf<String?>(null) }
     val restoredVideos = sourceVideos.orderedByUris(initialGroupUris) { it.uri }
     var visibleVideos by remember { mutableStateOf(if (initialGroupUris != null) restoredVideos else sourceVideos.shuffled().take(20)) }
@@ -3877,11 +3944,7 @@ private fun VideoOrganizerScreen(
                 }
             }
             if (mode == MODE_RANDOM) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("本次整理", style = MaterialTheme.typography.bodySmall, color = Muted)
-                    OutlinedTextField(value = countText, onValueChange = { countText = it.filter(Char::isDigit).take(3) }, singleLine = true, modifier = Modifier.padding(start = 8.dp).width(72.dp).height(50.dp))
-                    Text("个", style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(start = 6.dp))
-                }
+                BatchCountSelector("本次整理", countText, "个") { countText = it }
             } else if (mode == MODE_MONTH && monthOptions.isNotEmpty()) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(monthOptions) { month ->
@@ -3890,7 +3953,30 @@ private fun VideoOrganizerScreen(
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("共 ${visibleVideos.size} 个，点击视频预览", style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.weight(1f))
+                Text(
+                    if (selecting) "已选 ${selectedUris.size} 个" else "共 ${visibleVideos.size} 个，点击视频预览",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
+                    modifier = Modifier.weight(1f),
+                )
+                if (selecting) {
+                    IconButton(onClick = {
+                        val staged = visibleVideos.filter { it.uri in selectedUris }
+                        if (staged.isEmpty()) {
+                            Toast.makeText(context, "请先选择视频", Toast.LENGTH_SHORT).show()
+                        } else {
+                            processedUris = processedUris + staged.map { it.uri }
+                            visibleVideos = visibleVideos.filterNot { it.uri in selectedUris }
+                            selectedUris = emptySet()
+                            selecting = false
+                            onTrash(staged)
+                            Toast.makeText(context, "已放入删除暂存区", Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Icon(Icons.Filled.DeleteOutline, "暂存所选视频", tint = Moss) }
+                }
+                IconButton(onClick = { selecting = !selecting; selectedUris = emptySet() }) {
+                    Icon(if (selecting) Icons.Filled.Close else Icons.Filled.CheckBox, if (selecting) "取消选择" else "选择视频", tint = Moss)
+                }
                 if (mode == MODE_RANDOM) {
                     NextGroupButton(
                         label = if (remainingCount > 0) "下一组" else "本轮已完成",
@@ -3933,7 +4019,13 @@ private fun VideoOrganizerScreen(
             } else {
                 LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(visibleVideos, key = { it.uri.toString() }) { video ->
-                        VideoThumb(video) { viewerUri = video.uri }
+                        VideoThumb(video, selecting = selecting, selected = video.uri in selectedUris) {
+                            if (selecting) {
+                                selectedUris = if (video.uri in selectedUris) selectedUris - video.uri else selectedUris + video.uri
+                            } else {
+                                viewerUri = video.uri
+                            }
+                        }
                     }
                 }
             }
