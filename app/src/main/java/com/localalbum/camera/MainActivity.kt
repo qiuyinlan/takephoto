@@ -538,7 +538,6 @@ private fun AlbumCameraApp() {
             }
         }
         if (action.origin == AppScreen.ORGANIZE || action.origin == AppScreen.VIDEOS) undoRestoreVersion++
-        showActionFeedback(context, "已撤回上一次暂存删除")
     }
     fun clearUndoSession() {
         undoableStages.clear()
