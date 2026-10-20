@@ -100,6 +100,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Home
@@ -152,10 +153,8 @@ import kotlinx.coroutines.Job
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.composed
@@ -782,15 +781,7 @@ private fun AlbumCameraApp() {
         val trashedVideoUris = remember(videoTrash) { videoTrash.mapTo(HashSet()) { it.uri } }
         AnimatedContent(
             targetState = screen,
-            transitionSpec = {
-                if (targetState == AppScreen.HOME) {
-                    (fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 6 }) togetherWith
-                        (fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 6 })
-                } else {
-                    (fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 6 }) togetherWith
-                        (fadeOut(tween(140)) + slideOutVertically(tween(180)) { -it / 6 })
-                }
-            },
+            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
             label = "main_screen_transition",
         ) { targetScreen ->
         when (targetScreen) {
@@ -1447,6 +1438,18 @@ private fun Modifier.pressFeedback(): Modifier = composed {
 
 private fun showActionFeedback(context: Context, message: String) {
     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+}
+
+private fun sharePhoto(context: Context, photo: PhotoItem) {
+    val resolver = context.contentResolver
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = resolver.getType(photo.uri) ?: "image/*"
+        putExtra(Intent.EXTRA_STREAM, photo.uri)
+        clipData = ClipData.newUri(resolver, photo.name, photo.uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching { context.startActivity(Intent.createChooser(shareIntent, "分享照片")) }
+        .onFailure { Toast.makeText(context, "无法分享这张照片", Toast.LENGTH_SHORT).show() }
 }
 
 @Composable
@@ -2115,7 +2118,7 @@ private fun CategoryPhotosScreen(
                 Text(category.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("${photos.size} 张照片", style = MaterialTheme.typography.labelSmall, color = Muted)
             }
-            IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = Moss) }
+            IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Moss else Muted) }
             IconButton(onClick = {
                 if (!selecting) {
                     onTrash()
@@ -2300,6 +2303,7 @@ private fun PhotoPreviewScreen(
         onClose()
         return
     }
+    val context = LocalContext.current
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, photos.lastIndex), pageCount = { photos.size })
     val currentPhoto = photos.getOrNull(pagerState.currentPage)
     var expandedImage by remember { mutableStateOf(false) }
@@ -2317,6 +2321,9 @@ private fun PhotoPreviewScreen(
                 Text(formatMediaDate(currentPhoto?.dateMillis ?: 0L), color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall)
             }
             Text("${pagerState.currentPage + 1} / ${photos.size}", color = Color.White, style = MaterialTheme.typography.labelLarge)
+            IconButton(onClick = { currentPhoto?.let { sharePhoto(context, it) } }, enabled = currentPhoto != null) {
+                Icon(Icons.Filled.Share, "分享照片", tint = Color.White)
+            }
         }
         }
         Box(Modifier.fillMaxWidth().weight(1f).padding(if (expandedImage) 0.dp else 12.dp), contentAlignment = Alignment.Center) {
@@ -2409,7 +2416,10 @@ private fun PhotoViewerScreen(
                         Text("左右滑动切换照片", color = Color.White.copy(alpha = .62f), style = MaterialTheme.typography.labelSmall)
                     }
                     IconButton(onClick = onUndo, enabled = canUndo) {
-                        Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = Color.White)
+                        Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Color.White else Color.White.copy(alpha = .35f))
+                    }
+                    IconButton(onClick = { currentPhoto?.let { sharePhoto(context, it) } }, enabled = currentPhoto != null) {
+                        Icon(Icons.Filled.Share, "分享照片", tint = Color.White)
                     }
                     IconButton(onClick = onOpenTrash) {
                         Box {
@@ -2872,7 +2882,7 @@ private fun OrganizePhotosScreen(
                     }
                 }
             }
-            if (canUndo) IconButton(onClick = onUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = Moss) }
+            IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Moss else Muted) }
             IconButton(onClick = { onTrash(visiblePhotos) }) {
                 Box {
                     Icon(Icons.Filled.DeleteOutline, "删除暂存区", tint = Moss)
@@ -3198,7 +3208,7 @@ BackHandler(onBack = onBack)
                 Text("游戏删照片", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("像切水果一样快速清理", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall)
             }
-            if (canUndo) IconButton(onClick = onUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = Color.White) }
+            IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Color.White else Color.White.copy(alpha = .35f)) }
             IconButton(onClick = { onTrash(batch) }) {
                 Box {
                     Icon(Icons.Filled.DeleteOutline, "打开删除暂存区", tint = Color.White)
@@ -3737,7 +3747,7 @@ private fun VideoOrganizerScreen(
                     Text("整理视频", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text("本次 ${sourceVideos.size} 个", style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
-                if (canUndo) IconButton(onClick = onUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = Moss) }
+                IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Moss else Muted) }
                 IconButton(onClick = { onTrash(visibleVideos) }) {
                     Box {
                         Icon(Icons.Filled.DeleteOutline, "打开删除暂存区", tint = Moss)
@@ -4111,7 +4121,7 @@ private fun VideoReviewScreen(
                         Text("${currentIndex + 1} / ${videos.size}", color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.labelSmall)
                         Text("上下滑动切换视频", color = Color.White.copy(alpha = .62f), style = MaterialTheme.typography.labelSmall)
                     }
-                    if (canUndo) IconButton(onClick = onUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = Color.White) }
+                    IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Color.White else Color.White.copy(alpha = .35f)) }
                     IconButton(onClick = onTrash) {
                         Box {
                             Icon(Icons.Filled.DeleteOutline, "视频删除暂存区", tint = Color.White)
