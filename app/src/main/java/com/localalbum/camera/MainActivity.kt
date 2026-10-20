@@ -3977,11 +3977,12 @@ private fun VideoOrganizerScreen(
                         if (staged.isEmpty()) {
                             Toast.makeText(context, "请先选择视频", Toast.LENGTH_SHORT).show()
                         } else {
+                            val group = visibleVideos
                             processedUris = processedUris + staged.map { it.uri }
                             visibleVideos = visibleVideos.filterNot { it.uri in selectedUris }
                             selectedUris = emptySet()
                             selecting = false
-                            onTrash(staged)
+                            staged.forEach { onStageDelete(it, group) }
                             Toast.makeText(context, "已放入删除暂存区", Toast.LENGTH_SHORT).show()
                         }
                     }) { Icon(Icons.Filled.DeleteOutline, "暂存所选视频", tint = Moss) }
