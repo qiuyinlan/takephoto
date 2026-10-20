@@ -35,6 +35,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -212,10 +213,10 @@ private val Sky = Color(0xFFDDEEF0)
 private val Paper = Color(0xFFF7F8F5)
 private val Muted = Color(0xFF707A74)
 private val BadgeGreen = Color(0xFF6D9652)
-private val PhotoActionBrush = Brush.verticalGradient(listOf(Color(0xFFD6E8B9), Color(0xFFB8D48F), Color(0xFFA4C778)))
-private val VideoActionBrush = Brush.verticalGradient(listOf(Color(0xFFC8E2DE), Color(0xFFA6CFCA), Color(0xFF8BBDB7)))
-private val NextGroupBrush = Brush.verticalGradient(listOf(Color(0xFF83B587), Color(0xFF67996D), Color(0xFF56845F)))
-private val HomeActionPanelBrush = Brush.verticalGradient(listOf(Color(0xFFF0F6E7), Color(0xFFE2EED2), Color(0xFFD8E8C4)))
+private val PhotoActionBrush = Brush.verticalGradient(listOf(Color.White, Color(0xFFF4F8EE), Color(0xFFE5EFD8)))
+private val VideoActionBrush = Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F7F5), Color(0xFFDCEBE7)))
+private val NextGroupBrush = Brush.verticalGradient(listOf(Color(0xFFFAFCF8), Color(0xFFEAF2E6), Color(0xFFDDEBD9)))
+private val HomeActionPanelBrush = Brush.verticalGradient(listOf(Color(0xFFF4F8F0), Color(0xFFEAF2E4), Color(0xFFE3EDDD)))
 
 internal data class Category(val name: String, val folderUri: String? = null)
 private data class ImportFolder(val name: String, val uri: Uri, val imageCount: Int)
@@ -1454,8 +1455,8 @@ private fun Modifier.pressFeedback(): Modifier = composed {
 private fun Modifier.buttonFeedback(interactionSource: MutableInteractionSource, tint: Color): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) .965f else 1f, tween(110), label = "button_scale")
-    val elevation by animateDpAsState(if (pressed) 1.dp else 7.dp, tween(140), label = "button_elevation")
-    val shadowAlpha by animateFloatAsState(if (pressed) .07f else .20f, tween(140), label = "button_shadow_alpha")
+    val elevation by animateDpAsState(if (pressed) 1.dp else 5.dp, tween(140), label = "button_elevation")
+    val shadowAlpha by animateFloatAsState(if (pressed) .04f else .13f, tween(140), label = "button_shadow_alpha")
     return this
         .shadow(
             elevation = elevation,
@@ -1518,15 +1519,16 @@ private fun NextGroupButton(
         enabled = enabled,
         modifier = modifier.height(46.dp)
             .background(NextGroupBrush, RoundedCornerShape(15.dp))
+            .border(1.dp, Color.White.copy(alpha = .9f), RoundedCornerShape(15.dp))
             .buttonFeedback(interactionSource, Color(0xFF67996D)),
         interactionSource = interactionSource,
         shape = RoundedCornerShape(15.dp),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White),
+        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Ink),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-            Surface(color = Color(0xFF477451), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+            Surface(color = Color(0xFF789C70), shape = CircleShape, modifier = Modifier.size(32.dp)) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.SkipNext, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
                 }
@@ -1597,7 +1599,7 @@ private fun HomeScreen(
                             Button(
                                 onClick = onOrganize,
                                 enabled = !organizeLoading,
-                                modifier = Modifier.weight(1f).height(52.dp).background(PhotoActionBrush, RoundedCornerShape(15.dp)).buttonFeedback(organizeInteraction, Moss),
+                                modifier = Modifier.weight(1f).height(52.dp).background(PhotoActionBrush, RoundedCornerShape(15.dp)).border(1.dp, Color.White.copy(alpha = .9f), RoundedCornerShape(15.dp)).buttonFeedback(organizeInteraction, Moss),
                                 interactionSource = organizeInteraction,
                                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -1605,7 +1607,7 @@ private fun HomeScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Ink),
                             ) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-                                    Surface(color = Color(0xFF83A95C), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                                    Surface(color = Color(0xFF829E70), shape = CircleShape, modifier = Modifier.size(32.dp)) {
                                         Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
                                     }
                                     Text(if (organizeLoading) "读取中" else "整理照片", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
@@ -1614,9 +1616,9 @@ private fun HomeScreen(
                             CountBadgeIconButton(count = trashCount, contentDescription = "删除暂存区", onClick = onTrash)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Surface(onClick = onVideos, interactionSource = videoInteraction, color = Color.Transparent, shape = RoundedCornerShape(15.dp), modifier = Modifier.weight(1f).height(52.dp).background(VideoActionBrush, RoundedCornerShape(15.dp)).buttonFeedback(videoInteraction, Color(0xFF8BBDB7))) {
+                            Surface(onClick = onVideos, interactionSource = videoInteraction, color = Color.Transparent, shape = RoundedCornerShape(15.dp), modifier = Modifier.weight(1f).height(52.dp).background(VideoActionBrush, RoundedCornerShape(15.dp)).border(1.dp, Color.White.copy(alpha = .9f), RoundedCornerShape(15.dp)).buttonFeedback(videoInteraction, Color(0xFF8BBDB7))) {
                                 Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-                                    Surface(color = Color(0xFF6EA59E), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                                    Surface(color = Color(0xFF78A39C), shape = CircleShape, modifier = Modifier.size(32.dp)) {
                                         Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.VideoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
                                     }
                                     Text("整理视频", color = Ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -1627,7 +1629,7 @@ private fun HomeScreen(
                         Button(
                             onClick = onOrganizeWeek,
                             enabled = !organizeLoading,
-                            modifier = Modifier.fillMaxWidth().height(52.dp).background(PhotoActionBrush, RoundedCornerShape(15.dp)).buttonFeedback(weeklyInteraction, Moss),
+                            modifier = Modifier.fillMaxWidth().height(52.dp).background(PhotoActionBrush, RoundedCornerShape(15.dp)).border(1.dp, Color.White.copy(alpha = .9f), RoundedCornerShape(15.dp)).buttonFeedback(weeklyInteraction, Moss),
                             interactionSource = weeklyInteraction,
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -1635,7 +1637,7 @@ private fun HomeScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Ink),
                         ) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-                                Surface(color = Color(0xFF83A95C), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                                Surface(color = Color(0xFF829E70), shape = CircleShape, modifier = Modifier.size(32.dp)) {
                                     Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
                                 }
                                 Text("整理本周照片（$weeklyPhotoCount 张）", color = Ink, fontWeight = FontWeight.Bold, maxLines = 1)
