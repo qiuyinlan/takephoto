@@ -2336,7 +2336,7 @@ private fun CategoryPhotosScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 items(photos, key = { it.uri.toString() }) { photo ->
-                    PhotoThumb(photo, selected = photo.uri in selected, onBoundsChanged = { rect -> if (rect == null) selectionBounds.remove(photo.uri) else selectionBounds[photo.uri] = rect }, onClick = {
+                    PhotoThumb(photo, selected = photo.uri in selected, selectionMode = selecting, onBoundsChanged = { rect -> if (rect == null) selectionBounds.remove(photo.uri) else selectionBounds[photo.uri] = rect }, onClick = {
                         if (selecting) selected = if (photo.uri in selected) selected - photo.uri else selected + photo.uri
                         else viewerIndex = photos.indexOfFirst { it.uri == photo.uri }
                     }, onLongClick = { if (!selecting) viewerIndex = photos.indexOfFirst { it.uri == photo.uri } })
@@ -2442,6 +2442,7 @@ private fun Modifier.photoGridDragSelection(
 private fun PhotoThumb(
     photo: PhotoItem,
     selected: Boolean = false,
+    selectionMode: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
@@ -2458,9 +2459,20 @@ private fun PhotoThumb(
     Box(modifier.padding(2.dp).fillMaxWidth().aspectRatio(1f).onGloballyPositioned { coordinates -> onBoundsChanged?.invoke(coordinates.boundsInRoot()) }.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         val bitmap: Bitmap? = bitmapState.value
         if (bitmap != null) Image(bitmap = bitmap.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        if (selected) {
-            Surface(color = Moss, shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp)) {
-                Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
+        if (selectionMode) {
+            Surface(
+                color = if (selected) Moss else Color.Black.copy(alpha = .48f),
+                shape = CircleShape,
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(26.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        if (selected) Icons.Filled.Check else Icons.Filled.RadioButtonUnchecked,
+                        contentDescription = if (selected) "已选择" else "未选择",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
     }
@@ -2929,7 +2941,7 @@ private fun OrganizePhotosScreen(
     val monthOptions = remember(sourcePhotos) {
         sourcePhotos.mapNotNull { if (it.dateMillis > 0) SimpleDateFormat(MONTH_FORMAT, Locale.CHINA).format(Date(it.dateMillis)) else null }.distinct()
     }
-    LaunchedEffect(mode, countText, selectedMonth, weeklyMode) {
+    LaunchedEffect(mode, selectedMonth, weeklyMode) {
         if (restoredGroupPending) {
             restoredGroupPending = false
             return@LaunchedEffect
@@ -3133,7 +3145,7 @@ private fun OrganizePhotosScreen(
             ) {
                 LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), contentPadding = PaddingValues(4.dp)) {
                     items(visiblePhotos, key = { it.uri.toString() }) { photo ->
-                        PhotoThumb(photo, photo.uri in selected, onBoundsChanged = { rect -> if (rect == null) selectionBounds.remove(photo.uri) else selectionBounds[photo.uri] = rect }, onClick = {
+                        PhotoThumb(photo, selected = photo.uri in selected, selectionMode = selecting, onBoundsChanged = { rect -> if (rect == null) selectionBounds.remove(photo.uri) else selectionBounds[photo.uri] = rect }, onClick = {
                             if (selecting) selected = if (photo.uri in selected) selected - photo.uri else selected + photo.uri
                             else viewerIndex = visiblePhotos.indexOfFirst { it.uri == photo.uri }
                         }, onLongClick = { if (!selecting) viewerIndex = visiblePhotos.indexOfFirst { it.uri == photo.uri } })
@@ -3710,6 +3722,7 @@ private fun TrashScreen(
                 PhotoThumb(
                     photo,
                     photo.uri in selected,
+                    selectionMode = true,
                     onClick = { selected = if (photo.uri in selected) selected - photo.uri else selected + photo.uri },
                     onLongClick = { previewIndex = photos.indexOfFirst { it.uri == photo.uri } },
                 )
@@ -3782,7 +3795,7 @@ private fun VideoThumb(video: VideoItem, selecting: Boolean, selected: Boolean, 
             if (selecting) {
                 Surface(
                     color = if (selected) Moss else Color.Black.copy(alpha = .48f),
-                    shape = RoundedCornerShape(7.dp),
+                    shape = CircleShape,
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -3859,7 +3872,7 @@ private fun VideoOrganizerScreen(
     // A reviewed item is removed from the parent source list after each action.
     // That source refresh must not silently create a new round while this round
     // is being completed; the user controls the next round explicitly.
-    LaunchedEffect(mode, countText, selectedMonth) {
+    LaunchedEffect(mode, selectedMonth) {
         if (restoredGroupPending) {
             restoredGroupPending = false
             return@LaunchedEffect
