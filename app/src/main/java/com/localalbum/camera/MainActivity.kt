@@ -163,8 +163,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -209,6 +211,11 @@ private val Lime = Color(0xFFD8F36A)
 private val Sky = Color(0xFFDDEEF0)
 private val Paper = Color(0xFFF7F8F5)
 private val Muted = Color(0xFF707A74)
+private val BadgeGreen = Color(0xFF6D9652)
+private val PhotoActionBrush = Brush.verticalGradient(listOf(Color(0xFFD6E8B9), Color(0xFFB8D48F), Color(0xFFA4C778)))
+private val VideoActionBrush = Brush.verticalGradient(listOf(Color(0xFFC8E2DE), Color(0xFFA6CFCA), Color(0xFF8BBDB7)))
+private val NextGroupBrush = Brush.verticalGradient(listOf(Color(0xFF83B587), Color(0xFF67996D), Color(0xFF56845F)))
+private val HomeActionPanelBrush = Brush.verticalGradient(listOf(Color(0xFFF0F6E7), Color(0xFFE2EED2), Color(0xFFD8E8C4)))
 
 internal data class Category(val name: String, val folderUri: String? = null)
 private data class ImportFolder(val name: String, val uri: Uri, val imageCount: Int)
@@ -1480,16 +1487,21 @@ private fun sharePhoto(context: Context, photo: PhotoItem) {
 }
 
 @Composable
+private fun CountBadge(count: Int, modifier: Modifier = Modifier) {
+    Surface(color = BadgeGreen, shape = CircleShape, modifier = modifier.size(18.dp)) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(count.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+}
+
+@Composable
 private fun CountBadgeIconButton(count: Int, contentDescription: String, onClick: () -> Unit) {
     Box(Modifier.size(48.dp)) {
         IconButton(onClick = onClick, modifier = Modifier.fillMaxSize()) {
             Icon(Icons.Filled.DeleteOutline, contentDescription = contentDescription, tint = Moss)
         }
-        Surface(color = Lime, shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(18.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(count.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Ink, maxLines = 1)
-            }
-        }
+        CountBadge(count, Modifier.align(Alignment.TopEnd))
     }
 }
 
@@ -1504,15 +1516,17 @@ private fun NextGroupButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(46.dp).buttonFeedback(interactionSource, Color(0xFFFFC107)),
+        modifier = modifier.height(46.dp)
+            .background(NextGroupBrush, RoundedCornerShape(15.dp))
+            .buttonFeedback(interactionSource, Color(0xFF67996D)),
         interactionSource = interactionSource,
         shape = RoundedCornerShape(15.dp),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink),
+        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-            Surface(color = Color(0xFFD79E00), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+            Surface(color = Color(0xFF477451), shape = CircleShape, modifier = Modifier.size(32.dp)) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.SkipNext, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
                 }
@@ -1562,71 +1576,70 @@ private fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item {
-                    Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("把照片，放回故事里", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Ink)
-                            Text("分类相机 · 本地影像整理", style = MaterialTheme.typography.labelMedium, color = Muted, modifier = Modifier.padding(top = 4.dp))
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(HomeActionPanelBrush).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(Modifier.padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("把照片，放回故事里", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Ink)
+                                Text("分类相机 · 本地影像整理", style = MaterialTheme.typography.labelMedium, color = Muted, modifier = Modifier.padding(top = 4.dp))
+                            }
+                            IconButton(
+                                onClick = onShoot,
+                                modifier = Modifier.size(46.dp),
+                                colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0xFFC4D99C), contentColor = Ink),
+                            ) {
+                                Icon(Icons.Filled.CameraAlt, contentDescription = "拍一张", modifier = Modifier.size(21.dp))
+                            }
                         }
-                        IconButton(
-                            onClick = onShoot,
-                            modifier = Modifier.size(46.dp),
-                            colors = IconButtonDefaults.iconButtonColors(containerColor = Lime, contentColor = Ink),
-                        ) {
-                            Icon(Icons.Filled.CameraAlt, contentDescription = "拍一张", modifier = Modifier.size(21.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = onOrganize,
+                                enabled = !organizeLoading,
+                                modifier = Modifier.weight(1f).height(52.dp).background(PhotoActionBrush, RoundedCornerShape(15.dp)).buttonFeedback(organizeInteraction, Moss),
+                                interactionSource = organizeInteraction,
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                shape = RoundedCornerShape(15.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Ink),
+                            ) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
+                                    Surface(color = Color(0xFF83A95C), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+                                    }
+                                    Text(if (organizeLoading) "读取中" else "整理照片", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            CountBadgeIconButton(count = trashCount, contentDescription = "删除暂存区", onClick = onTrash)
                         }
-                    }
-                }
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Surface(onClick = onVideos, interactionSource = videoInteraction, color = Color.Transparent, shape = RoundedCornerShape(15.dp), modifier = Modifier.weight(1f).height(52.dp).background(VideoActionBrush, RoundedCornerShape(15.dp)).buttonFeedback(videoInteraction, Color(0xFF8BBDB7))) {
+                                Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
+                                    Surface(color = Color(0xFF6EA59E), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.VideoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+                                    }
+                                    Text("整理视频", color = Ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            }
+                            CountBadgeIconButton(count = videoTrashCount, contentDescription = "视频删除暂存区", onClick = onVideoTrash)
+                        }
                         Button(
-                            onClick = onOrganize,
+                            onClick = onOrganizeWeek,
                             enabled = !organizeLoading,
-                            modifier = Modifier.weight(1f).height(52.dp).buttonFeedback(organizeInteraction, Moss),
-                            interactionSource = organizeInteraction,
+                            modifier = Modifier.fillMaxWidth().height(52.dp).background(PhotoActionBrush, RoundedCornerShape(15.dp)).buttonFeedback(weeklyInteraction, Moss),
+                            interactionSource = weeklyInteraction,
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             shape = RoundedCornerShape(15.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Ink),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Ink),
                         ) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-                                Surface(color = Color(0xFFC4D99C), shape = CircleShape, modifier = Modifier.size(32.dp)) {
-                                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+                                Surface(color = Color(0xFF83A95C), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
                                 }
-                                Text(if (organizeLoading) "读取中" else "整理照片", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                                Text("整理本周照片（$weeklyPhotoCount 张）", color = Ink, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
-                        }
-                        CountBadgeIconButton(count = trashCount, contentDescription = "删除暂存区", onClick = onTrash)
-                    }
-                }
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Surface(onClick = onVideos, interactionSource = videoInteraction, color = Sky, shape = RoundedCornerShape(15.dp), modifier = Modifier.weight(1f).height(52.dp).buttonFeedback(videoInteraction, Sky)) {
-                            Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-                                Surface(color = Color(0xFFAFCFD2), shape = CircleShape, modifier = Modifier.size(32.dp)) {
-                                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.VideoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
-                                }
-                                Text("整理视频", color = Ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-                            }
-                        }
-                        CountBadgeIconButton(count = videoTrashCount, contentDescription = "视频删除暂存区", onClick = onVideoTrash)
-                    }
-                }
-                item {
-                    Button(
-                        onClick = onOrganizeWeek,
-                        enabled = !organizeLoading,
-                        modifier = Modifier.fillMaxWidth().height(52.dp).buttonFeedback(weeklyInteraction, Moss),
-                        interactionSource = weeklyInteraction,
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        shape = RoundedCornerShape(15.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Moss),
-                    ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-                            Surface(color = Color(0xFFC4D99C), shape = CircleShape, modifier = Modifier.size(32.dp)) {
-                                Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
-                            }
-                            Text("整理本周照片（$weeklyPhotoCount 张）", color = Ink, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }
@@ -2239,11 +2252,7 @@ private fun CategoryPhotosScreen(
                 Box {
                     Icon(Icons.Filled.DeleteOutline, if (selecting) "暂存所选照片" else "${category.name} 删除暂存区", tint = Moss)
                     if (!selecting) {
-                        Surface(color = Color(0xFFFFC107), shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(16.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(stagedPhotos.size.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Ink)
-                            }
-                        }
+                        CountBadge(stagedPhotos.size, Modifier.align(Alignment.TopEnd))
                     }
                 }
             }
@@ -2535,11 +2544,7 @@ private fun PhotoViewerScreen(
                     IconButton(onClick = onOpenTrash) {
                         Box {
                             Icon(Icons.Filled.DeleteOutline, "照片删除暂存区", tint = Color.White)
-                            Surface(color = Color(0xFFFFC107), shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(16.dp)) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(stagedCount.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Ink, maxLines = 1)
-                                }
-                            }
+                            CountBadge(stagedCount, Modifier.align(Alignment.TopEnd))
                         }
                     }
                 }
@@ -2997,9 +3002,7 @@ private fun OrganizePhotosScreen(
             IconButton(onClick = { onTrash(visiblePhotos) }) {
                 Box {
                     Icon(Icons.Filled.DeleteOutline, "删除暂存区", tint = Moss)
-                    Surface(color = Color(0xFFFFC107), shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(16.dp)) {
-                        Box(contentAlignment = Alignment.Center) { Text(trashCount.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Ink) }
-                    }
+                    CountBadge(trashCount, Modifier.align(Alignment.TopEnd))
                 }
             }
         }
@@ -3321,9 +3324,7 @@ BackHandler(onBack = onBack)
             IconButton(onClick = { onTrash(batch) }) {
                 Box {
                     Icon(Icons.Filled.DeleteOutline, "打开删除暂存区", tint = Color.White)
-                    if (stagedCount > 0) Surface(color = Color(0xFFFFC107), shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(17.dp)) {
-                        Box(contentAlignment = Alignment.Center) { Text(stagedCount.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Ink) }
-                    }
+                    if (stagedCount > 0) CountBadge(stagedCount, Modifier.align(Alignment.TopEnd))
                 }
             }
         }
@@ -3859,9 +3860,7 @@ private fun VideoOrganizerScreen(
                 IconButton(onClick = { onTrash(visibleVideos) }) {
                     Box {
                         Icon(Icons.Filled.DeleteOutline, "打开删除暂存区", tint = Moss)
-                        if (stagedCount > 0) Surface(color = Color(0xFFFFC107), shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(16.dp)) {
-                            Box(contentAlignment = Alignment.Center) { Text(stagedCount.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Ink) }
-                        }
+                        if (stagedCount > 0) CountBadge(stagedCount, Modifier.align(Alignment.TopEnd))
                     }
                 }
             }
@@ -4233,9 +4232,7 @@ private fun VideoReviewScreen(
                     IconButton(onClick = onTrash) {
                         Box {
                             Icon(Icons.Filled.DeleteOutline, "视频删除暂存区", tint = Color.White)
-                            if (stagedCount > 0) Surface(color = Color(0xFFFFC107), shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(16.dp)) {
-                                Box(contentAlignment = Alignment.Center) { Text(stagedCount.coerceAtMost(99).toString(), style = MaterialTheme.typography.labelSmall, color = Ink) }
-                            }
+                            if (stagedCount > 0) CountBadge(stagedCount, Modifier.align(Alignment.TopEnd))
                         }
                     }
                 }
