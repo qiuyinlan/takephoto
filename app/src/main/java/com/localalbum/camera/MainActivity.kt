@@ -4775,8 +4775,24 @@ private fun VideoTrashScreen(
         else LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(videos, key = { it.uri.toString() }) { video ->
                 Surface(onClick = { selected = if (video.uri in selected) selected - video.uri else selected + video.uri }, color = if (video.uri in selected) Mint else Color.White, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (video.uri in selected) Icons.Filled.Check else Icons.Filled.VideoLibrary, if (video.uri in selected) "已选" else "视频", tint = Moss)
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(color = Color(0xFF202422), shape = RoundedCornerShape(6.dp), modifier = Modifier.size(104.dp, 68.dp)) {
+                            Box {
+                                VideoPoster(video)
+                                Surface(color = Color.Black.copy(alpha = .62f), shape = CircleShape, modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp).size(23.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = "视频封面", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                if (video.uri in selected) {
+                                    Surface(color = Moss, shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(22.dp)) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Filled.Check, contentDescription = "已选", tint = Color.White, modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
                             Text(video.name, maxLines = 1, fontWeight = FontWeight.Medium)
                             Text("${formatDuration(video.durationMillis)}  ·  ${SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(video.dateMillis))}", style = MaterialTheme.typography.labelSmall, color = Muted)
