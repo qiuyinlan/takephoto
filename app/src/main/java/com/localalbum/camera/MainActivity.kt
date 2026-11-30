@@ -1866,7 +1866,7 @@ private fun HomeScreen(
                             CountBadgeIconButton(count = trashCount, contentDescription = "删除暂存区", onClick = onTrash)
                         }
                         Text(
-                            if (membershipActive) "照片整理 · 会员权益有效" else "今日照片额度：${dailyPhotoUsed.coerceAtMost(100)}/100 张",
+                            if (membershipActive) "照片整理 · Pro 已开放" else "今日照片额度：${dailyPhotoUsed.coerceAtMost(100)}/100 张",
                             style = MaterialTheme.typography.labelSmall,
                             color = Muted,
                             modifier = Modifier.padding(start = 4.dp),
@@ -1883,7 +1883,7 @@ private fun HomeScreen(
                             CountBadgeIconButton(count = videoTrashCount, contentDescription = "视频删除暂存区", onClick = onVideoTrash)
                         }
                         Text(
-                            if (membershipActive) "视频整理 · 会员权益有效" else "今日视频额度：${dailyVideoUsed.coerceAtMost(20)}/20 个",
+                            if (membershipActive) "视频整理 · Pro 已开放" else "今日视频额度：${dailyVideoUsed.coerceAtMost(20)}/20 个",
                             style = MaterialTheme.typography.labelSmall,
                             color = Muted,
                             modifier = Modifier.padding(start = 4.dp),
@@ -1992,11 +1992,13 @@ private fun MoreScreen(
                 Text("更多", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Ink)
                 Text("查看本机相册的整理记录和空间占用", style = MaterialTheme.typography.bodyMedium, color = Muted, modifier = Modifier.padding(top = 5.dp))
             }
-            item {
-                Surface(onClick = onMembership, color = Mint, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Lock, contentDescription = null, tint = Moss)
-                        Text("会员与兑换码", fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.padding(start = 10.dp))
+            if (!PRO_FEATURES_UNLOCKED) {
+                item {
+                    Surface(onClick = onMembership, color = Mint, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Lock, contentDescription = null, tint = Moss)
+                            Text("会员与兑换码", fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.padding(start = 10.dp))
+                        }
                     }
                 }
             }

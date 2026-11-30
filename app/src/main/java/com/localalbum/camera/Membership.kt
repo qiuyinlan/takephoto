@@ -23,6 +23,12 @@ internal data class MembershipSnapshot(
     val entitlement: MembershipEntitlement,
 )
 
+/**
+ * Pro 功能全部开放：不登录、不校验权益也能用全部功能。
+ * 想恢复会员校验时改回 false 即可，入口与额度限制会一起回来。
+ */
+internal const val PRO_FEATURES_UNLOCKED = true
+
 internal fun isMembershipActiveOffline(active: Boolean, validUntil: Long?, nowEpochSeconds: Long): Boolean =
     active && (validUntil == null || validUntil > nowEpochSeconds)
 
@@ -156,6 +162,7 @@ internal object MembershipTokenStore {
     }
 
     fun isEntitlementActive(context: Context, nowEpochSeconds: Long = System.currentTimeMillis() / 1000): Boolean {
+        if (PRO_FEATURES_UNLOCKED) return true
         val prefs = runCatching { preferences(context) }.getOrNull() ?: return false
         val active = prefs.getBoolean(ENTITLEMENT_ACTIVE, false)
         val validUntil = prefs.getLong(ENTITLEMENT_VALID_UNTIL, 0L)
