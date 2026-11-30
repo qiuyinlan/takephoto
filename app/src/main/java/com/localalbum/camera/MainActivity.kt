@@ -212,14 +212,14 @@ import java.security.MessageDigest
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val Ink = Color(0xFF1C2421)
-private val Moss = Color(0xFF6C8F4A)
-private val Mint = Color(0xFFEAF3D3)
-private val Lime = Color(0xFFD8F36A)
-private val Sky = Color(0xFFDDEEF0)
-private val Paper = Color(0xFFF7F8F5)
-private val Muted = Color(0xFF707A74)
-private val BadgeGreen = Color(0xFF6D9652)
+private val Ink = Color(0xFF18313B)
+private val Moss = Color(0xFF137A6B)
+private val Mint = Color(0xFFDDF5EC)
+private val Lime = Color(0xFFFFD166)
+private val Sky = Color(0xFFDDF2FA)
+private val Paper = Color(0xFFF8FCFD)
+private val Muted = Color(0xFF607782)
+private val BadgeGreen = Color(0xFF18A783)
 private fun Modifier.bubbleSurface(baseColor: Color): Modifier = drawBehind {
     val radius = 15.dp.toPx()
     val bounds = size
@@ -229,12 +229,12 @@ private fun Modifier.bubbleSurface(baseColor: Color): Modifier = drawBehind {
     drawRoundRect(Color.Black.copy(alpha = .055f), topLeft = Offset(0f, 2.dp.toPx()), cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
     drawRoundRect(Color.Black.copy(alpha = .035f), topLeft = Offset(0f, 3.5.dp.toPx()), cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
     drawRoundRect(baseColor, cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
-    drawRoundRect(Color(0xFFC9CDD1).copy(alpha = .7f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+    drawRoundRect(Color(0xFFDCE8EB).copy(alpha = .8f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
     clipPath(shapePath) {
         drawRect(Brush.linearGradient(listOf(Color.White.copy(alpha = .44f), baseColor.copy(alpha = .04f), Color.Black.copy(alpha = .035f)), start = Offset(0f, 0f), end = Offset(bounds.width, bounds.height)))
         val shadeRadius = minOf(bounds.width, bounds.height) * .42f
-        drawCircle(Brush.radialGradient(listOf(Color(0xFF68716B).copy(alpha = .13f), Color.Transparent), radius = shadeRadius), radius = shadeRadius, center = Offset(0f, bounds.height * .5f))
-        drawCircle(Brush.radialGradient(listOf(Color(0xFF68716B).copy(alpha = .12f), Color.Transparent), radius = shadeRadius), radius = shadeRadius, center = Offset(bounds.width, bounds.height * .5f))
+        drawCircle(Brush.radialGradient(listOf(Color(0xFF78B9AE).copy(alpha = .08f), Color.Transparent), radius = shadeRadius), radius = shadeRadius, center = Offset(0f, bounds.height * .5f))
+        drawCircle(Brush.radialGradient(listOf(Color(0xFF78B9AE).copy(alpha = .08f), Color.Transparent), radius = shadeRadius), radius = shadeRadius, center = Offset(bounds.width, bounds.height * .5f))
         val glowRadius = minOf(bounds.width, bounds.height) * .34f
         drawOval(Brush.radialGradient(listOf(Color.White.copy(alpha = .72f), Color.White.copy(alpha = .16f), Color.Transparent), radius = glowRadius), topLeft = Offset(bounds.width - glowRadius * 1.5f, -glowRadius * .42f), size = androidx.compose.ui.geometry.Size(glowRadius * 1.7f, glowRadius * .9f))
         drawOval(Brush.radialGradient(listOf(Color.White.copy(alpha = .36f), Color.Transparent), radius = glowRadius), topLeft = Offset(-glowRadius * .45f, bounds.height - glowRadius * .52f), size = androidx.compose.ui.geometry.Size(glowRadius * 1.4f, glowRadius * .72f))
@@ -356,8 +356,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         widgetLaunch = intent
-        window.statusBarColor = android.graphics.Color.rgb(245, 247, 244)
-        window.navigationBarColor = android.graphics.Color.rgb(245, 247, 244)
+        window.statusBarColor = android.graphics.Color.rgb(248, 252, 253)
+        window.navigationBarColor = android.graphics.Color.rgb(248, 252, 253)
         window.decorView.systemUiVisibility =
             android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
                 android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
@@ -1766,8 +1766,8 @@ private fun NextGroupButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.height(46.dp)
-            .bubbleSurface(Color(0xFFE5EFE0))
-            .buttonFeedback(interactionSource, Color(0xFF67996D)),
+            .bubbleSurface(Color(0xFFE6F7F2))
+            .buttonFeedback(interactionSource, Color(0xFF36A895)),
         interactionSource = interactionSource,
         shape = RoundedCornerShape(15.dp),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
@@ -1775,7 +1775,7 @@ private fun NextGroupButton(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-            Surface(color = Color(0xFF789C70), shape = RoundedCornerShape(9.dp), modifier = Modifier.size(32.dp)) {
+            Surface(color = Color(0xFF39A98E), shape = RoundedCornerShape(9.dp), modifier = Modifier.size(32.dp)) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.SkipNext, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
                 }
@@ -1840,7 +1840,7 @@ private fun HomeScreen(
                             IconButton(
                                 onClick = onShoot,
                                 modifier = Modifier.size(46.dp),
-                                colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0xFFC4D99C), contentColor = Ink),
+                                colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0xFFC7EEE1), contentColor = Ink),
                             ) {
                                 Icon(Icons.Filled.CameraAlt, contentDescription = "拍一张", modifier = Modifier.size(21.dp))
                             }
@@ -1849,7 +1849,7 @@ private fun HomeScreen(
                             Button(
                                 onClick = onOrganize,
                                 enabled = !organizeLoading,
-                                modifier = Modifier.weight(1f).height(52.dp).bubbleSurface(Color(0xFFE8EFDD)).buttonFeedback(organizeInteraction, Moss),
+                                modifier = Modifier.weight(1f).height(52.dp).bubbleSurface(Color(0xFFE4F7EE)).buttonFeedback(organizeInteraction, Moss),
                                 interactionSource = organizeInteraction,
                                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -1857,7 +1857,7 @@ private fun HomeScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Ink),
                             ) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-                                    Surface(color = Color(0xFF829E70), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                                    Surface(color = Color(0xFF38A99A), shape = CircleShape, modifier = Modifier.size(32.dp)) {
                                         Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
                                     }
                                     Text(if (organizeLoading) "读取中" else "整理照片", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
@@ -1872,9 +1872,9 @@ private fun HomeScreen(
                             modifier = Modifier.padding(start = 4.dp),
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Surface(onClick = onVideos, interactionSource = videoInteraction, color = Color.Transparent, shape = RoundedCornerShape(15.dp), modifier = Modifier.weight(1f).height(52.dp).bubbleSurface(Color(0xFFE1EEEA)).buttonFeedback(videoInteraction, Color(0xFF8BBDB7))) {
+                            Surface(onClick = onVideos, interactionSource = videoInteraction, color = Color.Transparent, shape = RoundedCornerShape(15.dp), modifier = Modifier.weight(1f).height(52.dp).bubbleSurface(Color(0xFFDDF3F4)).buttonFeedback(videoInteraction, Color(0xFF48AEB5))) {
                                 Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-                                    Surface(color = Color(0xFF78A39C), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                                    Surface(color = Color(0xFF4FAFB0), shape = CircleShape, modifier = Modifier.size(32.dp)) {
                                         Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.VideoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
                                     }
                                     Text("整理视频", color = Ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -1891,7 +1891,7 @@ private fun HomeScreen(
                         Button(
                             onClick = onOrganizeWeek,
                             enabled = !organizeLoading,
-                            modifier = Modifier.fillMaxWidth().height(52.dp).bubbleSurface(Color(0xFFE8EFDD)).buttonFeedback(weeklyInteraction, Moss),
+                            modifier = Modifier.fillMaxWidth().height(52.dp).bubbleSurface(Color(0xFFE4F7EE)).buttonFeedback(weeklyInteraction, Moss),
                             interactionSource = weeklyInteraction,
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -1899,7 +1899,7 @@ private fun HomeScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Ink),
                         ) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
-                                Surface(color = Color(0xFF829E70), shape = CircleShape, modifier = Modifier.size(32.dp)) {
+                                Surface(color = Color(0xFF38A99A), shape = CircleShape, modifier = Modifier.size(32.dp)) {
                                     Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
                                 }
                                 Text("整理本周照片（$weeklyPhotoCount 张）", color = Ink, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -2973,7 +2973,7 @@ private fun PhotoViewerScreen(
                                     expanded = speedMenuExpanded,
                                     onDismissRequest = { speedMenuExpanded = false },
                                     shape = RoundedCornerShape(20.dp),
-                                    containerColor = Color(0xFFF5F7F4),
+                                    containerColor = Color(0xFFF3FAFC),
                                     modifier = Modifier.width(248.dp),
                                 ) {
                                     Column(
@@ -3284,7 +3284,7 @@ private fun OrganizePhotosScreen(
             Column(Modifier.fillMaxSize().padding(padding).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Moss, modifier = Modifier.size(44.dp))
                 Text("本周没有待整理的照片", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp))
-                Button(onClick = onRestartWeekly, modifier = Modifier.padding(top = 20.dp), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink)) {
+                Button(onClick = onRestartWeekly, modifier = Modifier.padding(top = 20.dp), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFA25B), contentColor = Ink)) {
                     Text("重新整理")
                 }
             }
@@ -3336,7 +3336,7 @@ private fun OrganizePhotosScreen(
                                                 if (!selected) onRequireMembership()
                                                 modeMenuExpanded = false
                                             },
-                                            color = if (selected) Color(0xFFD8E8B8) else Color.White,
+                                            color = if (selected) Color(0xFFB9EBDD) else Color.White,
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier.fillMaxWidth().pressFeedback(),
                                         ) {
@@ -3653,7 +3653,7 @@ BackHandler(onBack = onBack)
                                             if (!selected) onExitGame()
                                             modeMenuExpanded = false
                                         },
-                                        color = if (selected) Color(0xFFD8E8B8) else Color.White,
+                                        color = if (selected) Color(0xFFB9EBDD) else Color.White,
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
@@ -3700,7 +3700,7 @@ BackHandler(onBack = onBack)
                 Text("本轮 ${batch.size} 张", color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                 listOf(4, 6, 8).forEach { size ->
                     TextButton(onClick = { roundSize = size }) {
-                        Text("${size}张", color = if (roundSize == size) Color(0xFFFFC107) else Color.White.copy(alpha = .7f), fontWeight = if (roundSize == size) FontWeight.Bold else FontWeight.Normal)
+                        Text("${size}张", color = if (roundSize == size) Color(0xFFFFA25B) else Color.White.copy(alpha = .7f), fontWeight = if (roundSize == size) FontWeight.Bold else FontWeight.Normal)
                     }
                 }
             }
@@ -3727,10 +3727,10 @@ BackHandler(onBack = onBack)
                     Button(
                         onClick = onHome,
                         modifier = Modifier.padding(top = 16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107), contentColor = Ink),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFA25B), contentColor = Ink),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                     ) { Text("回首页", maxLines = 1) }
-                    if (stagedCount > 0) TextButton(onClick = { onTrash(batch) }) { Text("\u67e5\u770b\u5220\u9664\u6682\u5b58\u533a", color = Color(0xFFFFC107)) }
+                    if (stagedCount > 0) TextButton(onClick = { onTrash(batch) }) { Text("\u67e5\u770b\u5220\u9664\u6682\u5b58\u533a", color = Color(0xFFFFA25B)) }
                 }
             } else {
                 Text("单击暂存一张，按住划过多张连切，长按预览", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
@@ -3804,7 +3804,7 @@ BackHandler(onBack = onBack)
                                 value = loadPhotoBitmap(context, photo, 720)
                             }
                             Surface(
-                                color = Color(0xFF414A3A),
+                                color = Color(0xFF294B54),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -3832,14 +3832,14 @@ BackHandler(onBack = onBack)
                                 moveTo(swipeTrail.first().x, swipeTrail.first().y)
                                 swipeTrail.drop(1).forEach { lineTo(it.x, it.y) }
                             }
-                            drawPath(path, Color(0xFFFFB300).copy(alpha = .28f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 16.dp.toPx(), cap = StrokeCap.Round))
-                            drawPath(path, Color(0xFFFFE082), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round))
+                            drawPath(path, Color(0xFFFF875B).copy(alpha = .28f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 16.dp.toPx(), cap = StrokeCap.Round))
+                            drawPath(path, Color(0xFFFFC39A), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round))
                             drawPath(path, Color.White, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
                         }
                     }
                     if (comboCount > 1) {
                         Surface(
-                            color = Color(0xFFFFC107),
+                            color = Color(0xFFFFA25B),
                             shape = RoundedCornerShape(20.dp),
                             modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp).zIndex(3f)
                                 .graphicsLayer { val pulse = if (comboCount > 2) 1.12f else 1f; scaleX = pulse; scaleY = pulse },
@@ -4686,7 +4686,7 @@ private fun VideoReviewScreen(
                                 isScrubbing = false
                             },
                             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                            colors = SliderDefaults.colors(thumbColor = Color(0xFFFFC107), activeTrackColor = Color(0xFFFFC107), inactiveTrackColor = Color.White.copy(alpha = .35f)),
+                            colors = SliderDefaults.colors(thumbColor = Color(0xFFFFA25B), activeTrackColor = Color(0xFFFFA25B), inactiveTrackColor = Color.White.copy(alpha = .35f)),
                         )
                         Text(formatDuration(playbackDuration), color = Color.White, style = MaterialTheme.typography.labelSmall)
                     }
@@ -4726,12 +4726,12 @@ private fun VideoReviewScreen(
                                     Modifier
                                         .width(if (active) 5.dp else 3.dp)
                                         .height((7 + level * 3 + if (active) 4 else 0).dp)
-                                        .background(if (level <= speed) Color(0xFFFFC107) else Color.White.copy(alpha = .45f), RoundedCornerShape(2.dp))
+                                        .background(if (level <= speed) Color(0xFFFFA25B) else Color.White.copy(alpha = .45f), RoundedCornerShape(2.dp))
                                 )
                             }
                         }
                         Column {
-                            Text("x$speed", color = Color(0xFFFFC107), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text("x$speed", color = Color(0xFFFFA25B), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, maxLines = 1)
                             Text("上下滑动改变播放速度", color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
@@ -4743,7 +4743,7 @@ private fun VideoReviewScreen(
                 Text(if (videos.isEmpty()) "手机里没有可整理的视频" else "视频已整理完", color = Color.White, modifier = Modifier.padding(top = 12.dp))
                 Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextButton(onClick = onBack) { Text("返回", color = Color.White) }
-                    if (stagedCount > 0) TextButton(onClick = onTrash) { Text("查看暂存区 ($stagedCount)", color = Color(0xFFFFC107)) }
+                    if (stagedCount > 0) TextButton(onClick = onTrash) { Text("查看暂存区 ($stagedCount)", color = Color(0xFFFFA25B)) }
                 }
             }
         }

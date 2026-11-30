@@ -42,10 +42,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-private val MembershipInk = androidx.compose.ui.graphics.Color(0xFF1C2421)
-private val MembershipMoss = androidx.compose.ui.graphics.Color(0xFF6C8F4A)
-private val MembershipMuted = androidx.compose.ui.graphics.Color(0xFF707A74)
-private val MembershipPaper = androidx.compose.ui.graphics.Color(0xFFF7F8F5)
+private val MembershipInk = androidx.compose.ui.graphics.Color(0xFF18313B)
+private val MembershipMoss = androidx.compose.ui.graphics.Color(0xFF168A78)
+private val MembershipMuted = androidx.compose.ui.graphics.Color(0xFF607782)
+private val MembershipPaper = androidx.compose.ui.graphics.Color(0xFFF8FCFD)
 
 @Composable
 internal fun MembershipScreen(
