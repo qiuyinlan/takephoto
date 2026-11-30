@@ -3333,7 +3333,7 @@ private fun OrganizePhotosScreen(
                                     listOf("普通整理" to true, "游戏删照片" to false).forEach { (label, selected) ->
                                         Surface(
                                             onClick = {
-                                                if (!selected) onRequireMembership()
+                                                onGameModeChange(!selected)
                                                 modeMenuExpanded = false
                                             },
                                             color = if (selected) Color(0xFFB9EBDD) else Color.White,
