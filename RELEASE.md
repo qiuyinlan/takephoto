@@ -35,7 +35,7 @@
    `compileReleaseKotlin` 失败 = 代码问题。
 
 7. **签名必须同一把钥匙**
-   CI 用仓库 Secrets 四件套：`RELEASE_KEYSTORE_BASE64` / `RELEASE_STORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD`。
+   CI 优先用仓库 Secrets 四件套：`RELEASE_KEYSTORE_BASE64` / `RELEASE_STORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD`；没配就自动回退到仓库内置 beta 签名 `ci/beta-signing/takephoto-beta.jks`（密码在同目录）。
    换签名的那一版，用户必须卸载重装，发版说明里要写清楚。
 
 8. **只给直链，不传文件**
@@ -76,7 +76,12 @@ curl -s https://api.github.com/repos/qiuyinlan/takephoto/releases/tags/v0.11.26 
 - [ ] 直链能下载
 - [ ] 已给用户直链，并在说明里写清改动 / 是否需要卸载重装
 
-## 当前项目的缺口（待补）
+## 当前项目的缺口（已补）
 
-本项目**没有 main / PR 构建检查**，编译问题只能等打 tag 后暴露，一次失败就会留下一个空 Release。
-建议加一个只构建、不发布的 `build.yml`（push main + PR 触发），把「CI 绿再发版」补齐。
+- 已加 `.github/workflows/build.yml`：push main / PR / 手动都能跑 `assembleDebug`，只验证不发布。
+- 已加 `.github/workflows/release.yml` 的签名回退：没有 Secrets 时用 `ci/beta-signing/takephoto-beta.jks`。
+
+## 版本历史口径
+
+- v0.11.25 及之前：手动上传的签名（tag 构建一直失败）。
+- v0.11.26 起：CI beta 签名，首次安装需要卸载旧版。

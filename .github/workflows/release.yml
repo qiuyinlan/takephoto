@@ -26,16 +26,27 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          test -n "$RELEASE_KEYSTORE_BASE64"
-          test -n "$RELEASE_STORE_PASSWORD"
-          test -n "$RELEASE_KEY_ALIAS"
-          test -n "$RELEASE_KEY_PASSWORD"
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > camera-release.jks
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            # 优先用仓库 Secrets 里的正式签名
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > camera-release.jks
+            store_file=camera-release.jks
+            store_password="$RELEASE_STORE_PASSWORD"
+            key_alias="$RELEASE_KEY_ALIAS"
+            key_password="$RELEASE_KEY_PASSWORD"
+            echo "using release keystore from secrets"
+          else
+            # 回退到仓库内置 beta 签名：所有 beta 版本共用，保证可覆盖升级
+            store_file=ci/beta-signing/takephoto-beta.jks
+            store_password="$(cat ci/beta-signing/store-password.txt)"
+            key_alias=takephoto
+            key_password="$(cat ci/beta-signing/key-password.txt)"
+            echo "using bundled beta keystore"
+          fi
           {
-            printf 'storeFile=camera-release.jks\n'
-            printf 'storePassword=%s\n' "$RELEASE_STORE_PASSWORD"
-            printf 'keyAlias=%s\n' "$RELEASE_KEY_ALIAS"
-            printf 'keyPassword=%s\n' "$RELEASE_KEY_PASSWORD"
+            printf 'storeFile=%s\n' "$store_file"
+            printf 'storePassword=%s\n' "$store_password"
+            printf 'keyAlias=%s\n' "$key_alias"
+            printf 'keyPassword=%s\n' "$key_password"
           } > keystore.properties
       - name: Build release APK
         run: bash gradlew assembleRelease
