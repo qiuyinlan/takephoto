@@ -1,6 +1,10 @@
 # App 更新服务
 
-构建时通过 Gradle 属性配置 HTTPS 更新清单：
+应用默认从 GitHub Raw 读取更新清单：
+
+`https://raw.githubusercontent.com/qiuyinlan/takephoto/main/update-manifest.json`
+
+发版流程会自动把新版本号、APK 下载地址和 SHA-256 写入该清单。正常构建无需额外配置；如需自建更新服务，仍可用 Gradle 属性覆盖：
 
 ```powershell
 .\gradlew.bat :app:assembleRelease -PappUpdateManifestUrl=https://updates.example.com/app/latest.json
@@ -10,9 +14,9 @@
 
 ```json
 {
-  "versionCode": 43,
-  "versionName": "0.11.26",
-  "apkUrl": "https://updates.example.com/app/app-0.11.26.apk",
+  "versionCode": 45,
+  "versionName": "0.11.28",
+  "apkUrl": "https://github.com/qiuyinlan/takephoto/releases/download/v0.11.28/app-release.apk",
   "sha256": "APK 文件的 64 位十六进制 SHA-256"
 }
 ```

@@ -12,7 +12,8 @@ val signingProperties = Properties().apply {
 }
 val releaseKeystorePath = signingProperties.getProperty("storeFile")
 val membershipApiBaseUrl = providers.gradleProperty("membershipApiBaseUrl").orElse("").get()
-val appUpdateManifestUrl = providers.gradleProperty("appUpdateManifestUrl").orElse("").get()
+val appUpdateManifestUrl = providers.gradleProperty("appUpdateManifestUrl")
+    .orElse("https://raw.githubusercontent.com/qiuyinlan/takephoto/main/update-manifest.json").get()
 
 android {
     namespace = "com.localalbum.camera"
@@ -32,8 +33,8 @@ android {
         minSdk = 29
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 44
-        versionName = "0.11.27"
+        versionCode = 45
+        versionName = "0.11.28"
         buildConfigField("String", "MEMBERSHIP_API_BASE_URL", "\"${membershipApiBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "APP_UPDATE_MANIFEST_URL", "\"${appUpdateManifestUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }

@@ -66,12 +66,8 @@ internal class AppUpdateClient(
         val folder = File(context.cacheDir, "updates").apply { mkdirs() }
         val apk = File(folder, "update-${update.versionCode}.apk")
         val temp = File(folder, "update-${update.versionCode}.part")
-        val connection = open(update.apkUrl)
+        val connection = openFollowingHttpsRedirects(update.apkUrl)
         try {
-            connection.requestMethod = "GET"
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 30_000
-            connection.instanceFollowRedirects = false
             val status = connection.responseCode
             if (status !in 200..299) throw AppUpdateException("下载更新失败（HTTP $status）")
             val length = connection.contentLengthLong
@@ -165,6 +161,34 @@ internal class AppUpdateClient(
         connectionFactory(URL(address))
     } catch (error: Exception) {
         throw AppUpdateException("更新服务地址无效", error)
+    }
+
+    private fun openFollowingHttpsRedirects(address: String): HttpURLConnection {
+        var current = URL(address)
+        repeat(6) {
+            if (!current.protocol.equals("https", ignoreCase = true)) {
+                throw AppUpdateException("更新下载跳转不是 HTTPS，已取消下载")
+            }
+            val connection = open(current.toString())
+            connection.instanceFollowRedirects = false
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
+            val status = connection.responseCode
+            if (status in 300..399) {
+                val location = connection.getHeaderField("Location")
+                connection.disconnect()
+                if (location.isNullOrBlank()) throw AppUpdateException("更新下载地址跳转无效")
+                current = try {
+                    URL(current, location)
+                } catch (error: Exception) {
+                    throw AppUpdateException("更新下载地址跳转无效", error)
+                }
+            } else {
+                return connection
+            }
+        }
+        throw AppUpdateException("更新下载跳转次数过多")
     }
 
     private fun requireHttps(address: String) {
