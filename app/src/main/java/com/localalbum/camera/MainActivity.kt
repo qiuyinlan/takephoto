@@ -170,16 +170,17 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -190,6 +191,8 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.IntOffset
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.ExoPlayer
@@ -217,9 +220,26 @@ private val Sky = Color(0xFFDDEEF0)
 private val Paper = Color(0xFFF7F8F5)
 private val Muted = Color(0xFF707A74)
 private val BadgeGreen = Color(0xFF6D9652)
-private val PhotoActionBrush = Brush.verticalGradient(listOf(Color.White, Color(0xFFF4F8EE), Color(0xFFE5EFD8)))
-private val VideoActionBrush = Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F7F5), Color(0xFFDCEBE7)))
-private val NextGroupBrush = Brush.verticalGradient(listOf(Color(0xFFFAFCF8), Color(0xFFEAF2E6), Color(0xFFDDEBD9)))
+private fun Modifier.bubbleSurface(baseColor: Color): Modifier = drawBehind {
+    val radius = 15.dp.toPx()
+    val bounds = size
+    val shapePath = Path().apply {
+        addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, bounds.width, bounds.height, androidx.compose.ui.geometry.CornerRadius(radius)))
+    }
+    drawRoundRect(Color.Black.copy(alpha = .055f), topLeft = Offset(0f, 2.dp.toPx()), cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
+    drawRoundRect(Color.Black.copy(alpha = .035f), topLeft = Offset(0f, 3.5.dp.toPx()), cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
+    drawRoundRect(baseColor, cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
+    drawRoundRect(Color(0xFFC9CDD1).copy(alpha = .7f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+    clipPath(shapePath) {
+        drawRect(Brush.linearGradient(listOf(Color.White.copy(alpha = .44f), baseColor.copy(alpha = .04f), Color.Black.copy(alpha = .035f)), start = Offset(0f, 0f), end = Offset(bounds.width, bounds.height)))
+        val shadeRadius = minOf(bounds.width, bounds.height) * .42f
+        drawCircle(Brush.radialGradient(listOf(Color(0xFF68716B).copy(alpha = .13f), Color.Transparent), radius = shadeRadius), radius = shadeRadius, center = Offset(0f, bounds.height * .5f))
+        drawCircle(Brush.radialGradient(listOf(Color(0xFF68716B).copy(alpha = .12f), Color.Transparent), radius = shadeRadius), radius = shadeRadius, center = Offset(bounds.width, bounds.height * .5f))
+        val glowRadius = minOf(bounds.width, bounds.height) * .34f
+        drawOval(Brush.radialGradient(listOf(Color.White.copy(alpha = .72f), Color.White.copy(alpha = .16f), Color.Transparent), radius = glowRadius), topLeft = Offset(bounds.width - glowRadius * 1.5f, -glowRadius * .42f), size = androidx.compose.ui.geometry.Size(glowRadius * 1.7f, glowRadius * .9f))
+        drawOval(Brush.radialGradient(listOf(Color.White.copy(alpha = .36f), Color.Transparent), radius = glowRadius), topLeft = Offset(-glowRadius * .45f, bounds.height - glowRadius * .52f), size = androidx.compose.ui.geometry.Size(glowRadius * 1.4f, glowRadius * .72f))
+    }
+}
 
 internal data class Category(val name: String, val folderUri: String? = null)
 private data class ImportFolder(val name: String, val uri: Uri, val imageCount: Int)
@@ -276,7 +296,7 @@ private sealed interface UndoableStage {
 private fun PhotoItem.belongsTo(category: Category): Boolean =
     sourceKey == (category.folderUri ?: "DCIM/${category.name}")
 
-private enum class AppScreen { HOME, MORE, CATEGORY, ORGANIZE, TRASH, IMPORT, VIDEOS, VIDEO_TRASH }
+private enum class AppScreen { HOME, MORE, MEMBERSHIP, CATEGORY, ORGANIZE, TRASH, IMPORT, VIDEOS, VIDEO_TRASH }
 
 private const val MODE_RANDOM = "\u968f\u673a\u6574\u7406"
 private const val MODE_MONTH = "\u6309\u6708\u4efd\u6574\u7406"
@@ -369,11 +389,19 @@ private fun AlbumCameraApp() {
     var categories by remember { mutableStateOf(CategoryStore.load(context)) }
     var selectedCategory by rememberSaveable { mutableStateOf(categories.firstOrNull()?.name ?: "日常") }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showFreeImportNotice by remember { mutableStateOf(false) }
+    var categoryLimitMessage by remember { mutableStateOf<String?>(null) }
     var cameraChoiceCategory by remember { mutableStateOf<Category?>(null) }
     var cameraAppOptions by remember { mutableStateOf<List<ResolveInfo>>(emptyList()) }
     var pendingWidgetCategoryId by remember { mutableStateOf<Int?>(null) }
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
     var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
+    var serverVerifiedMembership by remember { mutableStateOf(MembershipTokenStore.isEntitlementActive(context)) }
+    var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
+    var downloadedUpdate by remember { mutableStateOf<java.io.File?>(null) }
+    var updateDialogVisible by remember { mutableStateOf(false) }
+    var updateBusy by remember { mutableStateOf(false) }
+    var updateMessage by remember { mutableStateOf<String?>(null) }
     var organizeGameMode by rememberSaveable { mutableStateOf(false) }
     var organizeWeeklyMode by rememberSaveable { mutableStateOf(false) }
     var weeklyInputVersion by remember { mutableStateOf(0) }
@@ -403,6 +431,8 @@ private fun AlbumCameraApp() {
     var clearedBytes by remember { mutableStateOf(StatsStore.deletedBytes(context)) }
     var reviewedPhotoKeys by remember { mutableStateOf(ReviewedStore.photos(context)) }
     var reviewedVideoKeys by remember { mutableStateOf(ReviewedStore.videos(context)) }
+    var dailyPhotoUsed by remember { mutableStateOf(DailyUsageStore.displayedPhotoCount(context)) }
+    var dailyVideoUsed by remember { mutableStateOf(DailyUsageStore.count(context, photoUsage = false)) }
     var showRoundCompleteDialog by remember { mutableStateOf(false) }
     var loadingOrganize by remember { mutableStateOf(false) }
     var photoCatalog by remember { mutableStateOf<List<PhotoItem>?>(null) }
@@ -423,8 +453,83 @@ private fun AlbumCameraApp() {
     var pendingVideoMove by remember { mutableStateOf<PendingVideoMove?>(null) }
     val undoableStages = remember { mutableStateListOf<UndoableStage>() }
     val activity = context as? MainActivity
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val updateClient = remember { AppUpdateClient(context, BuildConfig.APP_UPDATE_MANIFEST_URL) }
+    fun openMembership() { screen = AppScreen.MEMBERSHIP }
+    fun requireCachedMembership(onAuthorized: () -> Unit) {
+        serverVerifiedMembership = MembershipTokenStore.isEntitlementActive(context)
+        if (serverVerifiedMembership) onAuthorized() else openMembership()
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            serverVerifiedMembership = MembershipTokenStore.isEntitlementActive(context)
+            delay(60_000)
+        }
+    }
+    fun checkAppUpdate(manual: Boolean) {
+        if (updateBusy) return
+        updateBusy = true
+        screenScope.launch {
+            runCatching { updateClient.check() }
+                .onSuccess { result ->
+                    when (result) {
+                        UpdateCheckResult.NotConfigured -> if (manual) updateMessage = "更新服务地址尚未配置"
+                        UpdateCheckResult.UpToDate -> if (manual) updateMessage = "当前已是最新版本"
+                        is UpdateCheckResult.Available -> {
+                            availableUpdate = result.update
+                            downloadedUpdate = null
+                            updateMessage = "发现新版本 ${result.update.versionName}"
+                            updateDialogVisible = true
+                        }
+                    }
+                }
+                .onFailure { error ->
+                    if (manual) updateMessage = (error as? AppUpdateException)?.message ?: "检查更新失败，请稍后重试"
+                }
+            updateBusy = false
+        }
+    }
+    fun downloadAndInstallUpdate() {
+        val update = availableUpdate ?: return
+        if (updateBusy) return
+        updateBusy = true
+        screenScope.launch {
+            runCatching {
+                downloadedUpdate?.takeIf { it.exists() } ?: updateClient.download(update).also { downloadedUpdate = it }
+            }.onSuccess { apk ->
+                if (!canInstallUnknownApps(context)) {
+                    updateMessage = "请允许本应用安装未知应用，然后再次点击安装"
+                    openUnknownAppsSettings(context)
+                } else {
+                    runCatching { launchUpdateInstaller(context, apk) }
+                        .onFailure { updateMessage = (it as? AppUpdateException)?.message ?: "无法打开系统安装程序" }
+                }
+            }.onFailure { error ->
+                updateMessage = (error as? AppUpdateException)?.message ?: "更新下载失败，请稍后重试"
+            }
+            updateBusy = false
+        }
+    }
+    LaunchedEffect(Unit) { checkAppUpdate(manual = false) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                dailyPhotoUsed = DailyUsageStore.displayedPhotoCount(context)
+                dailyVideoUsed = DailyUsageStore.count(context, photoUsage = false)
+                serverVerifiedMembership = MembershipTokenStore.isEntitlementActive(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(activity?.widgetLaunch) {
         val launch = activity?.consumeWidgetLaunch() ?: return@LaunchedEffect
+        if (launch.getStringExtra(CategoryCaptureWidget.ACTION_EXTRA) != null ||
+            launch.getStringExtra(OrganizerWidgetActions.EXTRA) != null
+        ) {
+            screen = AppScreen.MEMBERSHIP
+            return@LaunchedEffect
+        }
         val widgetId = launch.getIntExtra(CategoryCaptureWidget.WIDGET_ID_EXTRA, AppWidgetManager.INVALID_APPWIDGET_ID)
         when (launch.getStringExtra(CategoryCaptureWidget.ACTION_EXTRA)) {
             CategoryCaptureWidget.ACTION_SELECT_CATEGORY -> {
@@ -493,10 +598,17 @@ private fun AlbumCameraApp() {
         recordOrganized(newItems.size)
         return newItems
     }
+    fun recordDisplayedPhotoGroup(amount: Int) {
+        if (amount <= 0 || serverVerifiedMembership) return
+        DailyUsageStore.addDisplayedPhotos(context, amount)
+        dailyPhotoUsed = DailyUsageStore.displayedPhotoCount(context)
+    }
     fun markVideoReviewed(item: VideoItem): Boolean {
         val key = item.uri.toString()
         if (key in reviewedVideoKeys) return false
         ReviewedStore.markVideo(context, item.uri)
+        DailyUsageStore.mark(context, item.uri, photoUsage = false)
+        dailyVideoUsed = DailyUsageStore.count(context, photoUsage = false)
         reviewedVideoKeys = reviewedVideoKeys + key
         recordOrganized(1)
         return true
@@ -532,6 +644,8 @@ private fun AlbumCameraApp() {
                 restoreVideoViewerUri = action.previewUri
                 if (action.organizedAmount > 0) {
                     ReviewedStore.unmarkVideo(context, action.item.uri)
+                    DailyUsageStore.unmark(context, action.item.uri, photoUsage = false)
+                    dailyVideoUsed = DailyUsageStore.count(context, photoUsage = false)
                     reviewedVideoKeys = reviewedVideoKeys - action.item.uri.toString()
                 }
                 recordOrganized(-action.organizedAmount)
@@ -764,12 +878,16 @@ private fun AlbumCameraApp() {
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val name = safeFolderName(pendingCategoryName).ifBlank { uri?.let { folderDisplayName(context, it) }.orEmpty() }
         if (uri != null && name.isNotBlank() && categories.none { it.name == name }) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            if (canAddCategories(categories.size, 1, serverVerifiedMembership)) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                }
+                categories = categories + Category(name, uri.toString())
+                selectedCategory = name
+                CategoryStore.save(context, categories)
+            } else {
+                categoryLimitMessage = "免费用户最多建立 3 个拍照文件夹。请删除一个分类或开通会员。"
             }
-            categories = categories + Category(name, uri.toString())
-            selectedCategory = name
-            CategoryStore.save(context, categories)
         }
         showCreateDialog = false
     }
@@ -805,6 +923,9 @@ private fun AlbumCameraApp() {
         AppScreen.HOME -> HomeScreen(
             categories = categories,
             selectedCategory = selectedCategory,
+            dailyPhotoUsed = dailyPhotoUsed,
+            dailyVideoUsed = dailyVideoUsed,
+            membershipActive = serverVerifiedMembership,
             trashCount = trash.size,
             videoTrashCount = videoTrash.size,
             organizeLoading = loadingOrganize,
@@ -822,11 +943,17 @@ private fun AlbumCameraApp() {
                     screen = AppScreen.CATEGORY
                 }
             },
-            onAdd = { showCreateDialog = true },
+            onAdd = {
+                if (categories.size < 3) showCreateDialog = true
+                else requireCachedMembership { showCreateDialog = true }
+            },
             onDelete = { name -> pendingDeleteCategory = categories.firstOrNull { it.name == name } },
             onShoot = { screen = AppScreen.HOME; cameraOpen = true },
             onShootCategory = { category -> selectedCategory = category.name; screen = AppScreen.HOME; cameraOpen = true },
             onOrganize = {
+                if (!serverVerifiedMembership && dailyPhotoUsed >= 100) {
+                    openMembership()
+                } else {
                 organizeWeeklyMode = false
                 restorePhotoGroupUris = null
                 if (loadingOrganize) {
@@ -865,8 +992,10 @@ private fun AlbumCameraApp() {
                         }
                     }
                 }
+                }
             },
             onOrganizeWeek = {
+                requireCachedMembership {
                 clearUndoSession()
                 organizeWeeklyMode = true
                 organizeGameMode = false
@@ -913,10 +1042,17 @@ private fun AlbumCameraApp() {
                         }
                     }
                 }
+                }
             },
             onTrash = { trashCategory = null; trashReturnScreen = AppScreen.HOME; screen = AppScreen.TRASH },
-            onImport = { picturesPicker.launch(null) },
+            onImport = {
+                if (serverVerifiedMembership) picturesPicker.launch(null)
+                else showFreeImportNotice = true
+            },
             onVideos = {
+                if (!serverVerifiedMembership && dailyVideoUsed >= 20) {
+                    openMembership()
+                } else {
                 restoreVideoGroupUris = null
                 if (ContextCompat.checkSelfPermission(context, videoPermission) == PackageManager.PERMISSION_GRANTED) {
                     val cachedVideos = videoCatalog
@@ -936,6 +1072,7 @@ private fun AlbumCameraApp() {
                     pendingVideoReview = true
                     videoPermissionLauncher.launch(videoPermission)
                 }
+                }
             },
             onVideoTrash = { trashCategory = null; trashReturnScreen = AppScreen.HOME; screen = AppScreen.VIDEO_TRASH },
         )
@@ -945,6 +1082,14 @@ private fun AlbumCameraApp() {
             clearedBytes = clearedBytes,
             storage = mediaStorage,
             onHome = { screen = AppScreen.HOME },
+            onMembership = ::openMembership,
+            onCheckUpdates = { checkAppUpdate(manual = true) },
+            updateBusy = updateBusy,
+            updateMessage = updateMessage,
+        )
+        AppScreen.MEMBERSHIP -> MembershipScreen(
+            onBack = { screen = AppScreen.HOME },
+            onVerifiedEntitlement = { serverVerifiedMembership = it },
         )
         AppScreen.CATEGORY -> previewCategory?.let { category ->
             CategoryPhotosScreen(
@@ -968,7 +1113,7 @@ private fun AlbumCameraApp() {
             photos = organizePhotos.filter { photo ->
                 photo.uri !in trashedPhotoUris &&
                     (photo.uri.toString() !in reviewedPhotoKeys || restorePhotoGroupUris?.contains(photo.uri.toString()) == true)
-            },
+            }.let { if (serverVerifiedMembership || organizeWeeklyMode) it else it.take((100 - dailyPhotoUsed).coerceAtLeast(0)) },
             categories = categories,
             initialGroupUris = restorePhotoGroupUris ?: organizeSessionGroupUris,
             gameSessionGroupUris = organizeGameSessionGroupUris,
@@ -1019,11 +1164,14 @@ private fun AlbumCameraApp() {
             canUndo = undoableStages.isNotEmpty(),
             gameMode = organizeGameMode,
             onGameModeChange = { organizeGameMode = it },
+            onRequireMembership = ::openMembership,
+            membershipActive = serverVerifiedMembership,
             onGroupChanged = { group ->
                 val uris = group.map { it.uri.toString() }
                 if (organizeGameMode) organizeGameSessionGroupUris = uris
                 else organizeSessionGroupUris = uris
             },
+            onGroupPresented = ::recordDisplayedPhotoGroup,
             restoreVersion = undoRestoreVersion,
             restoreViewerUri = restorePhotoViewerUri,
             onRestoreViewerHandled = { restorePhotoGroupUris = null; restorePhotoViewerUri = null; restorePhotoPreviewOpen = false },
@@ -1139,20 +1287,27 @@ private fun AlbumCameraApp() {
             onSelectAll = { importSelected = if (importSelected.size == importFolders.size) emptySet() else importFolders.map { it.uri }.toSet() },
             onImport = {
                 val existing = categories.map { it.name }.toSet()
-                val additions = importFolders.filter { it.uri in importSelected && it.name !in existing }.map { Category(it.name, it.uri.toString()) }
-                if (additions.isNotEmpty()) {
+                val additions = importFolders.filter { it.uri in importSelected && it.name !in existing }
+                    .distinctBy { it.name }
+                    .map { Category(it.name, it.uri.toString()) }
+                if (!canAddCategories(categories.size, additions.size, serverVerifiedMembership)) {
+                    val available = (3 - categories.size).coerceAtLeast(0)
+                    categoryLimitMessage = "免费用户最多建立 3 个拍照文件夹。当前还能导入 $available 个，本次选择 ${additions.size} 个，导入失败；请减少选择或开通会员。"
+                } else {
+                    if (additions.isNotEmpty()) {
                     categories = (categories + additions).distinctBy { it.name }
                     CategoryStore.save(context, categories)
+                    }
+                    Toast.makeText(context, "已导入 ${additions.size} 个文件夹", Toast.LENGTH_SHORT).show()
+                    screen = AppScreen.HOME
                 }
-                Toast.makeText(context, "已导入 ${additions.size} 个文件夹", Toast.LENGTH_SHORT).show()
-                screen = AppScreen.HOME
             },
         )
         AppScreen.VIDEOS -> VideoOrganizerScreen(
             videos = videos.filter { item ->
                 item.uri !in trashedVideoUris &&
                     (item.uri.toString() !in reviewedVideoKeys || restoreVideoGroupUris?.contains(item.uri.toString()) == true)
-            },
+            }.let { if (serverVerifiedMembership) it else it.take((20 - dailyVideoUsed).coerceAtLeast(0)) },
             categories = categories,
             initialGroupUris = restoreVideoGroupUris ?: videoSessionGroupUris,
             stagedCount = videoTrash.size,
@@ -1235,6 +1390,8 @@ private fun AlbumCameraApp() {
                     }
                 }
             },
+            onRequireMembership = ::openMembership,
+            membershipActive = serverVerifiedMembership,
         )
         AppScreen.VIDEO_TRASH -> VideoTrashScreen(
             videos = videoTrash,
@@ -1290,13 +1447,45 @@ private fun AlbumCameraApp() {
             onCreate = { rawName ->
                 val name = safeFolderName(rawName)
                 if (name.isNotBlank() && categories.none { it.name == name }) {
-                    categories = categories + Category(name)
-                    selectedCategory = name
-                    CategoryStore.save(context, categories)
+                    if (canAddCategories(categories.size, 1, serverVerifiedMembership)) {
+                        categories = categories + Category(name)
+                        selectedCategory = name
+                        CategoryStore.save(context, categories)
+                    } else {
+                        categoryLimitMessage = "免费用户最多建立 3 个拍照文件夹。请删除一个分类或开通会员。"
+                    }
                 }
                 showCreateDialog = false
             },
-            onPickFolder = { name -> pendingCategoryName = name; folderPicker.launch(null) },
+            onPickFolder = { name ->
+                if (canAddCategories(categories.size, 1, serverVerifiedMembership)) {
+                    pendingCategoryName = name
+                    folderPicker.launch(null)
+                } else {
+                    showCreateDialog = false
+                    categoryLimitMessage = "免费用户最多建立 3 个拍照文件夹。请删除一个分类或开通会员。"
+                }
+            },
+        )
+    }
+    if (showFreeImportNotice) {
+        val available = (3 - categories.size).coerceAtLeast(0)
+        AlertDialog(
+            onDismissRequest = { showFreeImportNotice = false },
+            title = { Text("免费文件夹上限") },
+            text = { Text("免费用户最多建立 3 个拍照文件夹。当前还能导入 $available 个；如果选择的新增文件夹超过名额，本次导入会失败。") },
+            confirmButton = {
+                TextButton(onClick = { showFreeImportNotice = false; picturesPicker.launch(null) }) { Text("继续选择") }
+            },
+            dismissButton = { TextButton(onClick = { showFreeImportNotice = false }) { Text("取消") } },
+        )
+    }
+    categoryLimitMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { categoryLimitMessage = null },
+            title = { Text("无法添加文件夹") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { categoryLimitMessage = null }) { Text("知道了") } },
         )
     }
     pendingWidgetCategoryId?.let { widgetId ->
@@ -1433,6 +1622,28 @@ private fun AlbumCameraApp() {
             },
         )
     }
+    if (updateDialogVisible && availableUpdate != null) {
+        val update = availableUpdate!!
+        AlertDialog(
+            onDismissRequest = { if (!updateBusy) updateDialogVisible = false },
+            title = { Text("发现新版本 ${update.versionName}") },
+            text = {
+                Column {
+                    Text("版本 ${update.versionCode}，下载后会校验文件和应用签名，再由 Android 安装器确认安装。")
+                    updateMessage?.takeIf { downloadedUpdate != null }?.let { Text(it, color = Muted, modifier = Modifier.padding(top = 8.dp)) }
+                    if (updateBusy) CircularProgressIndicator(color = Moss, modifier = Modifier.padding(top = 12.dp))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = ::downloadAndInstallUpdate, enabled = !updateBusy) {
+                    Text(if (downloadedUpdate != null) "立即安装" else "下载并安装")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { updateDialogVisible = false }, enabled = !updateBusy) { Text("稍后") }
+            },
+        )
+    }
 }
 
 private fun Modifier.pressFeedback(): Modifier = composed {
@@ -1555,8 +1766,7 @@ private fun NextGroupButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.height(46.dp)
-            .background(NextGroupBrush, RoundedCornerShape(15.dp))
-            .border(1.dp, Color.White.copy(alpha = .9f), RoundedCornerShape(15.dp))
+            .bubbleSurface(Color(0xFFE5EFE0))
             .buttonFeedback(interactionSource, Color(0xFF67996D)),
         interactionSource = interactionSource,
         shape = RoundedCornerShape(15.dp),
@@ -1579,6 +1789,9 @@ private fun NextGroupButton(
 private fun HomeScreen(
     categories: List<Category>,
     selectedCategory: String,
+    dailyPhotoUsed: Int,
+    dailyVideoUsed: Int,
+    membershipActive: Boolean,
     trashCount: Int,
     videoTrashCount: Int,
     organizeLoading: Boolean,
@@ -1636,7 +1849,7 @@ private fun HomeScreen(
                             Button(
                                 onClick = onOrganize,
                                 enabled = !organizeLoading,
-                                modifier = Modifier.weight(1f).height(52.dp).background(PhotoActionBrush, RoundedCornerShape(15.dp)).border(1.dp, Color.White.copy(alpha = .9f), RoundedCornerShape(15.dp)).buttonFeedback(organizeInteraction, Moss),
+                                modifier = Modifier.weight(1f).height(52.dp).bubbleSurface(Color(0xFFE8EFDD)).buttonFeedback(organizeInteraction, Moss),
                                 interactionSource = organizeInteraction,
                                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -1652,8 +1865,14 @@ private fun HomeScreen(
                             }
                             CountBadgeIconButton(count = trashCount, contentDescription = "删除暂存区", onClick = onTrash)
                         }
+                        Text(
+                            if (membershipActive) "照片整理 · 会员权益有效" else "今日照片额度：${dailyPhotoUsed.coerceAtMost(100)}/100 张",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Muted,
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Surface(onClick = onVideos, interactionSource = videoInteraction, color = Color.Transparent, shape = RoundedCornerShape(15.dp), modifier = Modifier.weight(1f).height(52.dp).background(VideoActionBrush, RoundedCornerShape(15.dp)).border(1.dp, Color.White.copy(alpha = .9f), RoundedCornerShape(15.dp)).buttonFeedback(videoInteraction, Color(0xFF8BBDB7))) {
+                            Surface(onClick = onVideos, interactionSource = videoInteraction, color = Color.Transparent, shape = RoundedCornerShape(15.dp), modifier = Modifier.weight(1f).height(52.dp).bubbleSurface(Color(0xFFE1EEEA)).buttonFeedback(videoInteraction, Color(0xFF8BBDB7))) {
                                 Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterHorizontally)) {
                                     Surface(color = Color(0xFF78A39C), shape = CircleShape, modifier = Modifier.size(32.dp)) {
                                         Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.VideoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
@@ -1663,10 +1882,16 @@ private fun HomeScreen(
                             }
                             CountBadgeIconButton(count = videoTrashCount, contentDescription = "视频删除暂存区", onClick = onVideoTrash)
                         }
+                        Text(
+                            if (membershipActive) "视频整理 · 会员权益有效" else "今日视频额度：${dailyVideoUsed.coerceAtMost(20)}/20 个",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Muted,
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
                         Button(
                             onClick = onOrganizeWeek,
                             enabled = !organizeLoading,
-                            modifier = Modifier.fillMaxWidth().height(52.dp).background(PhotoActionBrush, RoundedCornerShape(15.dp)).border(1.dp, Color.White.copy(alpha = .9f), RoundedCornerShape(15.dp)).buttonFeedback(weeklyInteraction, Moss),
+                            modifier = Modifier.fillMaxWidth().height(52.dp).bubbleSurface(Color(0xFFE8EFDD)).buttonFeedback(weeklyInteraction, Moss),
                             interactionSource = weeklyInteraction,
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -1745,6 +1970,10 @@ private fun MoreScreen(
     clearedBytes: Long,
     storage: MediaStorage,
     onHome: () -> Unit,
+    onMembership: () -> Unit,
+    onCheckUpdates: () -> Unit,
+    updateBusy: Boolean,
+    updateMessage: String?,
 ) {
     BackHandler(onBack = onHome)
     val totalBytes = storage.photoBytes + storage.videoBytes
@@ -1762,6 +1991,22 @@ private fun MoreScreen(
             item {
                 Text("更多", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Ink)
                 Text("查看本机相册的整理记录和空间占用", style = MaterialTheme.typography.bodyMedium, color = Muted, modifier = Modifier.padding(top = 5.dp))
+            }
+            item {
+                Surface(onClick = onMembership, color = Mint, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = Moss)
+                        Text("会员与兑换码", fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.padding(start = 10.dp))
+                    }
+                }
+            }
+            item {
+                Column(Modifier.fillMaxWidth()) {
+                    TextButton(onClick = onCheckUpdates, enabled = !updateBusy) {
+                        Text(if (updateBusy) "正在检查更新…" else "检查更新")
+                    }
+                    updateMessage?.let { Text(it, color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 12.dp)) }
+                }
             }
             item {
                 Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
@@ -2107,6 +2352,9 @@ private fun deleteExternalCameraOutput(context: Context, uri: Uri) {
     }
 }
 
+internal fun canAddCategories(currentCount: Int, additions: Int, membershipActive: Boolean): Boolean =
+    membershipActive || currentCount + additions <= 3
+
 internal object CategoryStore {
     private const val PREFS = "categories"
     private const val KEY_NAMES = "names"
@@ -2229,6 +2477,49 @@ private object ReviewedStore {
     private fun unmark(context: Context, key: String, uri: Uri) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val updated = prefs.getStringSet(key, emptySet()).orEmpty().toMutableSet().apply { remove(uri.toString()) }
+        prefs.edit().putStringSet(key, updated).apply()
+    }
+}
+
+private object DailyUsageStore {
+    private const val PREFS = "daily_free_usage"
+    private const val PHOTOS = "photos"
+    private const val VIDEOS = "videos"
+    private const val DISPLAYED_PHOTOS = "displayed_photos"
+    private const val DATE = "date"
+
+    private fun current(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).let { prefs ->
+        val today = LocalDate.now().toString()
+        if (prefs.getString(DATE, null) != today) {
+            prefs.edit().putString(DATE, today)
+                .putStringSet(PHOTOS, emptySet())
+                .putStringSet(VIDEOS, emptySet())
+                .putInt(DISPLAYED_PHOTOS, 0)
+                .apply()
+        }
+        prefs
+    }
+
+    fun displayedPhotoCount(context: Context): Int = current(context).getInt(DISPLAYED_PHOTOS, 0)
+
+    fun addDisplayedPhotos(context: Context, amount: Int) {
+        if (amount <= 0) return
+        val prefs = current(context)
+        prefs.edit().putInt(DISPLAYED_PHOTOS, displayedPhotoCount(context) + amount).apply()
+    }
+
+    fun count(context: Context, photoUsage: Boolean): Int =
+        current(context).getStringSet(if (photoUsage) PHOTOS else VIDEOS, emptySet()).orEmpty().size
+
+    fun mark(context: Context, uri: Uri, photoUsage: Boolean) = update(context, uri, photoUsage, add = true)
+
+    fun unmark(context: Context, uri: Uri, photoUsage: Boolean) = update(context, uri, photoUsage, add = false)
+
+    private fun update(context: Context, uri: Uri, photoUsage: Boolean, add: Boolean) {
+        val prefs = current(context)
+        val key = if (photoUsage) PHOTOS else VIDEOS
+        val updated = prefs.getStringSet(key, emptySet()).orEmpty().toMutableSet()
+        if (add) updated.add(uri.toString()) else updated.remove(uri.toString())
         prefs.edit().putStringSet(key, updated).apply()
     }
 }
@@ -2891,6 +3182,8 @@ private fun OrganizePhotosScreen(
     onUndo: () -> Unit,
     gameMode: Boolean,
     onGameModeChange: (Boolean) -> Unit,
+    onRequireMembership: () -> Unit,
+    membershipActive: Boolean,
     restoreVersion: Int,
     restoreViewerUri: String?,
     onRestoreViewerHandled: () -> Unit,
@@ -2904,6 +3197,7 @@ private fun OrganizePhotosScreen(
     onWeeklyComplete: () -> Unit,
     restorePreviewOpen: Boolean,
     onGroupChanged: (List<PhotoItem>) -> Unit,
+    onGroupPresented: (Int) -> Unit,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -2926,6 +3220,9 @@ private fun OrganizePhotosScreen(
     var processedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var restoredGroupPending by remember { mutableStateOf(initialGroupUris != null) }
     var restoredPreviewPending by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!weeklyMode && !gameMode) onGroupPresented(visiblePhotos.size)
+    }
     LaunchedEffect(visiblePhotos) { onGroupChanged(visiblePhotos) }
     LaunchedEffect(restoreVersion) {
         if (restoreVersion == 0 || initialGroupUris == null) return@LaunchedEffect
@@ -3034,7 +3331,7 @@ private fun OrganizePhotosScreen(
                                     listOf("普通整理" to true, "游戏删照片" to false).forEach { (label, selected) ->
                                         Surface(
                                             onClick = {
-                                                if (!selected) onGameModeChange(true)
+                                                if (!selected) onRequireMembership()
                                                 modeMenuExpanded = false
                                             },
                                             color = if (selected) Color(0xFFD8E8B8) else Color.White,
@@ -3087,12 +3384,13 @@ private fun OrganizePhotosScreen(
             if (!weeklyMode) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(MODE_RANDOM, MODE_MONTH, MODE_ALL).forEach { item ->
-                        TextButton(onClick = { mode = item }) { Text(item, color = if (mode == item) Moss else Muted, fontWeight = if (mode == item) FontWeight.Bold else FontWeight.Normal) }
+                        TextButton(onClick = { if (item == MODE_RANDOM || membershipActive) mode = item else onRequireMembership() }) { Text(item, color = if (mode == item) Moss else Muted, fontWeight = if (mode == item) FontWeight.Bold else FontWeight.Normal) }
                     }
                 }
             }
             if (!weeklyMode && mode == MODE_RANDOM) {
-                BatchCountSelector("本次整理", countText, "张") { countText = it }
+                if (membershipActive) BatchCountSelector("本次整理", countText, "张") { countText = it }
+                else TextButton(onClick = onRequireMembership, modifier = Modifier.padding(horizontal = 12.dp)) { Text("自定义每组数量 · 会员") }
             } else if (!weeklyMode && monthOptions.isNotEmpty()) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(monthOptions) { month ->
@@ -3130,6 +3428,7 @@ private fun OrganizePhotosScreen(
                         batchPhotos = nextBatch
                         visiblePhotos = nextBatch
                         selected = emptySet()
+                        onGroupPresented(nextBatch.size)
                     },
                     enabled = remainingCount > 0,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -3829,6 +4128,8 @@ private fun VideoOrganizerScreen(
     onStageDelete: (VideoItem, List<VideoItem>) -> Unit,
     onKeep: (VideoItem, List<VideoItem>) -> Unit,
     onMove: (VideoItem, Category) -> VideoMoveResult,
+    onRequireMembership: () -> Unit,
+    membershipActive: Boolean,
 ) {
     val context = LocalContext.current
     val sourceVideos = remember(initialGroupUris, videos) { videos }
@@ -3950,13 +4251,14 @@ private fun VideoOrganizerScreen(
         Column(Modifier.fillMaxSize().padding(padding)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(MODE_RANDOM, MODE_MONTH, MODE_ALL).forEach { item ->
-                    TextButton(onClick = { mode = item; selectedMonth = if (item == MODE_MONTH) selectedMonth else null }) {
+                    TextButton(onClick = { if (item == MODE_RANDOM || membershipActive) { mode = item; selectedMonth = if (item == MODE_MONTH) selectedMonth else null } else onRequireMembership() }) {
                         Text(item, color = if (mode == item) Moss else Muted, fontWeight = if (mode == item) FontWeight.Bold else FontWeight.Normal)
                     }
                 }
             }
             if (mode == MODE_RANDOM) {
-                BatchCountSelector("本次整理", countText, "个") { countText = it }
+                if (membershipActive) BatchCountSelector("本次整理", countText, "个") { countText = it }
+                else TextButton(onClick = onRequireMembership, modifier = Modifier.padding(horizontal = 12.dp)) { Text("自定义每组数量 · 会员") }
             } else if (mode == MODE_MONTH && monthOptions.isNotEmpty()) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(monthOptions) { month ->
