@@ -4803,9 +4803,9 @@ private fun VideoReviewScreen(
                     ) {
                         Icon(Icons.Filled.Close, contentDescription = "暂存删除", tint = Color.White, modifier = Modifier.size(26.dp))
                     }
+                }
                 if (keptFlashCount > 0) {
                     KeepLikeOverlay(trigger = keptFlashCount, modifier = Modifier.fillMaxSize().zIndex(6f))
-                }
                 }
                 Surface(color = Color(0xFF111111).copy(alpha = .92f), modifier = Modifier.fillMaxWidth()) {
                     LazyRow(
