@@ -2790,102 +2790,67 @@ private fun PhotoPreviewScreen(
     var expandedImage by remember { mutableStateOf(false) }
     LaunchedEffect(currentPhoto?.uri) { currentPhoto?.let(onSeen) }
     BackHandler(onBack = onClose)
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
-        Surface(color = Color.Black, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
-            Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text(currentPhoto?.name.orEmpty(), color = Color.White, maxLines = 1, style = MaterialTheme.typography.bodySmall)
-                Text(formatMediaDate(currentPhoto?.dateMillis ?: 0L), color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall)
-            }
-            Text("${pagerState.currentPage + 1} / ${photos.size}", color = Color.White, style = MaterialTheme.typography.labelLarge)
-            IconButton(onClick = { currentPhoto?.let { sharePhoto(context, it) } }, enabled = currentPhoto != null) {
-                Icon(Icons.Filled.Share, "分享照片", tint = Color.White)
+    // 滑动到下一张 = 默认保留上一张；双击 = 删除当前张
+    var lastSettledUri by remember { mutableStateOf<String?>(null) }
+    var anchorUri by remember { mutableStateOf<String?>(null) }
+    val suppressedKeepUris = remember { mutableSetOf<String>() }
+    LaunchedEffect(pagerState.settledPage) {
+        val shown = photos.getOrNull(pagerState.settledPage) ?: return@LaunchedEffect
+        val previous = lastSettledUri
+        lastSettledUri = shown.uri.toString()
+        if (previous != null && previous != shown.uri.toString() && previous !in suppressedKeepUris) {
+            photos.firstOrNull { it.uri.toString() == previous }?.let { prev ->
+                anchorUri = shown.uri.toString()
+                onKeep(prev)
             }
         }
-        }
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            VerticalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize().padding(if (expandedImage) 0.dp else 12.dp).padding(end = 64.dp),
-                beyondViewportPageCount = 1,
-                key = { page -> photos[page].uri },
-            ) { page ->
-                ZoomablePhotoPageImage(photos[page], onLongPress = { expandedImage = true })
-            }
-        }
+        suppressedKeepUris.clear()
     }
-}
-
-@Composable
-@OptIn(ExperimentalFoundationApi::class)
-private fun PhotoViewerScreen(
-    photos: List<PhotoItem>,
-    initialIndex: Int,
-    categories: List<Category>,
-    onClose: () -> Unit,
-    onOpenTrash: () -> Unit,
-    onStageDelete: (PhotoItem, Boolean) -> Unit,
-    onMove: (PhotoItem, Category) -> Unit,
-    onKeep: (PhotoItem) -> Unit = {},
-    onSeen: (PhotoItem) -> Unit = {},
-    stagedCount: Int,
-    canUndo: Boolean,
-    onUndo: () -> Unit,
-    autoPlayEnabled: Boolean = false,
-    advanceOnKeep: Boolean = false,
-) {
-    if (photos.isEmpty()) { onClose(); return }
-    val context = LocalContext.current
-    val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, photos.lastIndex), pageCount = { photos.size })
-    val scope = rememberCoroutineScope()
-    var autoPlaying by remember { mutableStateOf(false) }
-    var autoDeleteDelayMillis by remember { mutableStateOf(1500L) }
-    var speedMenuExpanded by remember { mutableStateOf(false) }
-    var expandedImage by remember { mutableStateOf(false) }
-    var stageInProgress by remember { mutableStateOf(false) }
-    var pendingPhotoMove by remember { mutableStateOf<Pair<PhotoItem, Category>?>(null) }
-    var keptFlashCount by remember { mutableStateOf(0) }
-    val latestOnMove = rememberUpdatedState(onMove)
-    LaunchedEffect(initialIndex, photos.size) {
-        val targetPage = initialIndex.coerceIn(0, photos.lastIndex)
-        if (pagerState.currentPage != targetPage) pagerState.scrollToPage(targetPage)
-    }
-    val photoMoveRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        val move = pendingPhotoMove
-        pendingPhotoMove = null
-        if (result.resultCode == android.app.Activity.RESULT_OK && move != null) {
-            runCatching { latestOnMove.value(move.first, move.second) }
-                .onFailure { Toast.makeText(context, "照片移动失败，仍保留在原位置", Toast.LENGTH_SHORT).show() }
+    LaunchedEffect(photos) {
+        val anchor = anchorUri ?: return@LaunchedEffect
+        val index = photos.indexOfFirst { it.uri.toString() == anchor }
+        if (index >= 0) {
+            if (pagerState.currentPage != index) pagerState.scrollToPage(index)
+            lastSettledUri = anchor
+            anchorUri = null
         }
     }
-    val currentPhoto = photos.getOrNull(pagerState.currentPage)
-    suspend fun stagePhoto(photo: PhotoItem) {
-        if (stageInProgress) return
-        stageInProgress = true
-        onStageDelete(photo, true)
-        stageInProgress = false
-    }
-    val keepLocked = remember { mutableSetOf<String>() }
-    LaunchedEffect(currentPhoto?.uri) { expandedImage = false }
-    LaunchedEffect(autoPlayEnabled, autoPlaying, autoDeleteDelayMillis, currentPhoto?.uri) {
-        if (autoPlayEnabled && autoPlaying) {
-            delay(autoDeleteDelayMillis)
-            currentPhoto?.let { stagePhoto(it) }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        VerticalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            beyondViewportPageCount = 1,
+            key = { page -> photos[page].uri },
+        ) { page ->
+            val pagePhoto = photos[page]
+            ZoomablePhotoPageImage(
+                pagePhoto,
+                onLongPress = { expandedImage = !expandedImage },
+                onDoubleTap = {
+                    // 双击删除：浮现叉叉
+                    if (deleteLocked.add(pagePhoto.uri.toString())) {
+                        if (autoPlayEnabled) autoPlaying = false
+                        suppressedKeepUris.add(pagePhoto.uri.toString())
+                        deleteFlashCount += 1
+                        scope.launch { stagePhoto(pagePhoto) }
+                    }
+                },
+            )
         }
-    }
-    BackHandler(onBack = onClose)
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
-        // 顶部信息栏
-        Column(Modifier.fillMaxWidth().padding(WindowInsets.safeDrawing.asPaddingValues())) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!expandedImage) {
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .66f), Color.Transparent)))
+                    .padding(WindowInsets.safeDrawing.asPaddingValues())
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
                 Column(Modifier.weight(1f)) {
-                    Text("整理照片", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("${pagerState.currentPage + 1} / ${photos.size}", color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.labelSmall)
-                    Text("上下滑动切换照片", color = Color.White.copy(alpha = .62f), style = MaterialTheme.typography.labelSmall)
+                    Text("整理照片", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("${pagerState.currentPage + 1} / ${photos.size} · 双击删除 · 滑动保留", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
                 IconButton(onClick = onUndo, enabled = canUndo) {
                     Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Color.White else Color.White.copy(alpha = .35f))
@@ -2900,192 +2865,177 @@ private fun PhotoViewerScreen(
                     }
                 }
             }
-        }
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            VerticalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize().padding(if (expandedImage) 0.dp else 12.dp).padding(end = 64.dp),
-                beyondViewportPageCount = 1,
-                key = { page -> photos[page].uri },
-            ) { page ->
-                val pagePhoto = photos[page]
-                ZoomablePhotoPageImage(
-                    pagePhoto,
-                    onLongPress = { expandedImage = true },
-                    onDoubleTap = {
-                        if (keepLocked.add(pagePhoto.uri.toString())) {
-                            if (autoPlayEnabled) autoPlaying = false
-                            onKeep(pagePhoto)
-                            keptFlashCount += 1
-                        }
-                    },
-                )
-            }
-            if (keptFlashCount > 0) {
-                KeepLikeOverlay(trigger = keptFlashCount, modifier = Modifier.fillMaxSize().zIndex(4f))
-            }
-            // 右侧竖排操作键：播放 / 保留(✓) / 删除(✗)
+            // 右侧竖排悬浮操作键：播放 / 保留(✓) / 删除(✗)
             Column(
                 Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 10.dp)
-                    .zIndex(5f)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(end = 12.dp)
+                    .zIndex(5f),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Row {
-                    if (autoPlayEnabled) {
-                        Box {
-                            Box(
-                                Modifier
-                                    .size(48.dp)
-                                    .background(Color.White.copy(alpha = .12f), CircleShape)
-                                    .combinedClickable(
-                                        onClick = { autoPlaying = !autoPlaying },
-                                        onLongClick = { speedMenuExpanded = true },
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    if (autoPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                    contentDescription = if (autoPlaying) "暂停自动整理" else "开始自动整理",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp),
-                                )
+                if (autoPlayEnabled) {
+                    Box {
+                        Box(
+                            Modifier
+                                .size(46.dp)
+                                .background(Color.Black.copy(alpha = .45f), CircleShape)
+                                .clickable { autoPlaying = !autoPlaying },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (autoPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (autoPlaying) "暂停自动整理" else "开始自动整理",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+                Box(
+                    Modifier
+                        .size(46.dp)
+                        .background(Color.White.copy(alpha = .92f), CircleShape)
+                        .clickable {
+                            autoPlaying = false
+                            val photo = photos.getOrNull(pagerState.currentPage) ?: return@clickable
+                            if (keepLocked.add(photo.uri.toString())) {
+                                suppressedKeepUris.add(photo.uri.toString())
+                                keptFlashCount += 1
+                                onKeep(photo)
                             }
-                            DropdownMenu(
-                                expanded = speedMenuExpanded,
-                                onDismissRequest = { speedMenuExpanded = false },
-                                shape = RoundedCornerShape(20.dp),
-                                containerColor = Color(0xFFF3FAFC),
-                                modifier = Modifier.width(248.dp),
-                            ) {
-                                Column(
-                                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        "\u81EA\u52A8\u6574\u7406\u901F\u5EA6",
-                                        color = Ink,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 8.dp),
-                                    )
-                                    Text(
-                                        "\u6BCF\u5F20\u7167\u7247\u505C\u7559\u65F6\u95F4",
-                                        color = Muted,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
-                                    )
-                                    listOf(1000L, 1500L, 2000L, 2500L).forEach { delayMillis ->
-                                        val selected = delayMillis == autoDeleteDelayMillis
-                                        val seconds = delayMillis / 1000
-                                        val label = if (delayMillis % 1000 == 0L) "$seconds \u79D2" else "${seconds}.5 \u79D2"
-                                        Surface(
-                                            onClick = {
-                                                autoDeleteDelayMillis = delayMillis
-                                                speedMenuExpanded = false
-                                            },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = if (selected) Moss else Color.White,
-                                            contentColor = if (selected) Color.White else Ink,
-                                            modifier = Modifier.fillMaxWidth().pressFeedback(),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                Text(
-                                                    label,
-                                                    modifier = Modifier.weight(1f),
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                )
-                                                if (selected) {
-                                                    Text("\u5F53\u524D", style = MaterialTheme.typography.labelSmall)
-                                                    Icon(Icons.Filled.Check, contentDescription = "Selected $label", modifier = Modifier.size(18.dp))
-                                                }
-                                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = "保留", tint = Ink, modifier = Modifier.size(26.dp))
+                }
+                Box(
+                    Modifier
+                        .size(46.dp)
+                        .background(Color.Black.copy(alpha = .45f), CircleShape)
+                        .clickable(enabled = !stageInProgress) {
+                            autoPlaying = false
+                            val photo = photos.getOrNull(pagerState.currentPage) ?: return@clickable
+                            suppressedKeepUris.add(photo.uri.toString())
+                            deleteFlashCount += 1
+                            scope.launch { stagePhoto(photo) }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "删除", tint = Color.White, modifier = Modifier.size(26.dp))
+                }
+            }
+            // 底部悬浮：名称 / 日期 / 分类
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .78f))))
+                    .padding(WindowInsets.safeDrawing.asPaddingValues())
+                    .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
+            ) {
+                Text(
+                    currentPhoto?.name.orEmpty(),
+                    color = Color.White,
+                    maxLines = 1,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    formatMediaDate(currentPhoto?.dateMillis ?: 0L),
+                    color = Color.White.copy(alpha = .66f),
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                LazyRow(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(categories, key = { it.name }) { target ->
+                        TextButton(
+                            onClick = {
+                                val photo = currentPhoto ?: return@TextButton
+                                suppressedKeepUris.add(photo.uri.toString())
+                                try {
+                                    onMove(photo, target)
+                                } catch (error: android.app.RecoverableSecurityException) {
+                                    pendingPhotoMove = photo to target
+                                    photoMoveRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(error.userAction.actionIntent.intentSender).build())
+                                } catch (_: SecurityException) {
+                                    if (Build.VERSION.SDK_INT >= 30) {
+                                        runCatching {
+                                            val request = MediaStore.createWriteRequest(context.contentResolver, listOf(photo.uri))
+                                            pendingPhotoMove = photo to target
+                                            photoMoveRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
+                                        }.onFailure {
+                                            pendingPhotoMove = null
+                                            Toast.makeText(context, "无法请求照片写入权限，照片仍保留在原位置", Toast.LENGTH_SHORT).show()
                                         }
+                                    } else {
+                                        Toast.makeText(context, "照片移动失败，仍保留在原位置", Toast.LENGTH_SHORT).show()
                                     }
                                 }
-                            }
-                        }
-                    }
-                    Box(
-                        Modifier
-                            .size(48.dp)
-                            .background(Color.White, CircleShape)
-                            .clickable {
-                                val page = pagerState.currentPage
-                                photos.getOrNull(page)?.let(onKeep)
-                                autoPlaying = false
-                                if (advanceOnKeep) {
-                                    if (page < photos.lastIndex) scope.launch { pagerState.animateScrollToPage(page + 1) }
-                                    else onClose()
-                                }
                             },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.Check, contentDescription = "保留", tint = Ink, modifier = Modifier.size(28.dp))
-                    }
-                    Box(
-                        Modifier
-                            .size(48.dp)
-                            .background(Color(0xFF343434), CircleShape)
-                            .clickable(enabled = !stageInProgress) {
-                                autoPlaying = false
-                                currentPhoto?.let { photo -> scope.launch { stagePhoto(photo) } }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = "暂存删除", tint = Color.White, modifier = Modifier.size(26.dp))
-                    }
-                }
-            }
-        // 底部：分类
-        Surface(color = Color(0xFF111111).copy(alpha = .92f), modifier = Modifier.fillMaxWidth()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(categories, key = { it.name }) { target ->
-                    TextButton(onClick = {
-                        val photo = currentPhoto ?: return@TextButton
-                        try {
-                            onMove(photo, target)
-                        } catch (error: android.app.RecoverableSecurityException) {
-                            pendingPhotoMove = photo to target
-                            photoMoveRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(error.userAction.actionIntent.intentSender).build())
-                        } catch (_: SecurityException) {
-                            if (Build.VERSION.SDK_INT >= 30) {
-                                runCatching {
-                                    val request = MediaStore.createWriteRequest(context.contentResolver, listOf(photo.uri))
-                                    pendingPhotoMove = photo to target
-                                    photoMoveRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
-                                }.onFailure {
-                                    pendingPhotoMove = null
-                                    Toast.makeText(context, "无法请求照片写入权限，照片仍保留在原位置", Toast.LENGTH_SHORT).show()
-                                }
-                            } else {
-                                Toast.makeText(context, "照片移动失败，仍保留在原位置", Toast.LENGTH_SHORT).show()
-                            }
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.background(Color.White.copy(alpha = .14f), CircleShape),
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = Color(0xFFB9E7C8), modifier = Modifier.size(14.dp))
+                            Text(" ${target.name}", color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium)
                         }
-                    }) {
-                        Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = Color(0xFFB9E7C8), modifier = Modifier.size(16.dp))
-                        Text(" ${target.name}", color = Color.White, maxLines = 1)
                     }
                 }
             }
         }
-        // 底部：照片信息
-        Column(Modifier.fillMaxWidth().background(Color(0xFF111111)).padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 14.dp, vertical = 6.dp)) {
-            Text(formatMediaDate(currentPhoto?.dateMillis ?: 0L), color = Color.White.copy(alpha = .72f), maxLines = 1, style = MaterialTheme.typography.labelSmall, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
-            Text(currentPhoto?.name.orEmpty(), color = Color.White, maxLines = 1, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp))
+        if (keptFlashCount > 0) {
+            KeepLikeOverlay(trigger = keptFlashCount, modifier = Modifier.fillMaxSize().zIndex(6f))
+        }
+        if (deleteFlashCount > 0) {
+            DeleteBurstOverlay(trigger = deleteFlashCount, modifier = Modifier.fillMaxSize().zIndex(6f))
         }
     }
+}
+
+@Composable
+private fun DeleteBurstOverlay(trigger: Int, modifier: Modifier = Modifier) {
+    var burstKey by remember { mutableStateOf(0) }
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(trigger) {
+        if (trigger <= 0) return@LaunchedEffect
+        burstKey += 1
+        visible = true
+        delay(650)
+        visible = false
+    }
+    if (!visible) return
+    val progress = remember(burstKey) { Animatable(0f) }
+    LaunchedEffect(burstKey) {
+        progress.snapTo(0f)
+        progress.animateTo(1f, animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing))
+    }
+    val p = progress.value
+    val scale = if (p < 0.35f) 0.6f + (p / 0.35f) * 0.7f else 1.3f - (p - 0.35f) / 0.65f * 0.3f
+    val alpha = if (p < 0.6f) 1f else (1f - (p - 0.6f) / 0.4f).coerceIn(0f, 1f)
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(148.dp)
+                .graphicsLayer { scaleX = scale; scaleY = scale; this.alpha = alpha },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = "删除",
+                tint = Color(0xFFFF6B5B),
+                modifier = Modifier.size(112.dp).graphicsLayer { this.alpha = 0.42f },
+            )
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(84.dp).graphicsLayer { this.alpha = 0.9f },
+            )
+        }
     }
 }
 
@@ -3552,10 +3502,8 @@ private fun OrganizePhotosScreen(
             onStageDelete = { photo, previewWasOpen ->
                 val group = visiblePhotos
                 val wasLast = visiblePhotos.size <= 1
-                val stagedIndex = visiblePhotos.indexOfFirst { it.uri == photo.uri }
                 processedUris = processedUris + photo.uri
                 onStageDelete(listOf(photo), photo.uri, previewWasOpen, group)
-                if (!wasLast && viewerIndex != null) viewerIndex = stagedIndex.coerceIn(0, visiblePhotos.lastIndex - 1)
                 visiblePhotos = visiblePhotos.filterNot { it.uri == photo.uri }
                 if (wasLast) {
                     viewerIndex = null
@@ -3565,10 +3513,8 @@ private fun OrganizePhotosScreen(
             onKeep = { photo ->
                 val group = visiblePhotos
                 val wasLast = visiblePhotos.size <= 1
-                val keptIndex = visiblePhotos.indexOfFirst { it.uri == photo.uri }
                 processedUris = processedUris + photo.uri
                 onKeepPhoto(photo, visiblePhotos, viewerIndex != null)
-                if (!wasLast && viewerIndex != null) viewerIndex = keptIndex.coerceIn(0, visiblePhotos.lastIndex - 1)
                 visiblePhotos = visiblePhotos.filterNot { it.uri == photo.uri }
                 if (wasLast) {
                     viewerIndex = null
@@ -3581,8 +3527,6 @@ private fun OrganizePhotosScreen(
                 val wasLast = visiblePhotos.size <= 1
                 if (movePhoto(context, photo, target)) {
                     processedUris = processedUris + photo.uri
-                    val movedIndex = visiblePhotos.indexOfFirst { it.uri == photo.uri }
-                    if (visiblePhotos.size > 1 && viewerIndex != null) viewerIndex = movedIndex.coerceIn(0, visiblePhotos.lastIndex - 1)
                     visiblePhotos = visiblePhotos.filterNot { it.uri == photo.uri }
                     onSeen(listOf(photo))
                     if (wasLast) {
