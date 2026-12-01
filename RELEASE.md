@@ -76,6 +76,22 @@ curl -s https://api.github.com/repos/qiuyinlan/takephoto/releases/tags/v0.11.26 
 - [ ] 直链能下载
 - [ ] 已给用户直链，并在说明里写清改动 / 是否需要卸载重装
 
+## 🔴 2026-12-01 血的教训（连挂 5 次构建）
+
+1. **本机不是构建机**。不要在服务器上装 Android SDK 自己跑 Gradle，用户明确反对。一切靠 GitHub Actions。
+2. **失败必须读日志，不许猜**。`build.yml` 失败时会把 `build.log` 推到 `ci-log` 分支：
+   ```bash
+   git clone -b ci-log https://gh-proxy.com/https://github.com/qiuyinlan/takephoto.git cilog
+   grep -nE "^e: |error:|What went wrong" cilog/ci-build-failure.log
+   ```
+3. **gradlew 要有可执行位**。仓库里如果是 100644，runner 上直接 `Permission denied`：
+   ```bash
+   git update-index --chmod=+x gradlew
+   ```
+4. **不要加 `android-actions/setup-android@v3`**。ubuntu-latest 自带 Android SDK，这个 action 反而会挂。
+5. **Compose 作用域**：`Modifier.align(Alignment.CenterEnd)` 只能在 BoxScope 里用；ColumnScope 里写 `Modifier.align(Alignment.End)`。
+6. **顺序不能颠倒**：改版本号 → push main → 等 main 的 `Android Build Check` 绿 → 才打 tag。
+
 ## 当前项目的缺口（已补）
 
 - 已加 `.github/workflows/build.yml`：push main / PR / 手动都能跑 `assembleDebug`，只验证不发布。
