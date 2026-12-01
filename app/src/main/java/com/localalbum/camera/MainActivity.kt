@@ -4419,6 +4419,7 @@ private fun VideoOrganizerScreen(
                             Text("查看暂存区（$stagedCount）", color = Moss)
                         }
                     }
+                    TextButton(onClick = onBack) { Text("总览", color = Moss) }
                 }
             } else {
                 LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -4461,6 +4462,7 @@ private fun VideoReviewScreen(
     var isPlaying by remember { mutableStateOf(false) }
     var keptFlashCount by remember { mutableStateOf(0) }
     var lastTapAt by remember { mutableStateOf(0L) }
+    var pendingTapJob by remember { mutableStateOf<Job?>(null) }
     val keepLocked = remember { mutableSetOf<String>() }
     val swipeOffset = remember { Animatable(0f) }
     val swipeScope = rememberCoroutineScope()
@@ -4687,20 +4689,30 @@ private fun VideoReviewScreen(
                                     released = !change.pressed
                                 }
                                 val swipeThreshold = contentHeight * 0.22f
-                                // 轻点/双击：不位移的手势视为点击，双击 = 保留当前视频
+                                // 单击暂停/播放；双击取消单击并保留当前视频。
                                 if (kotlin.math.abs(totalVertical) < viewConfiguration.touchSlop && kotlin.math.abs(totalHorizontal) < viewConfiguration.touchSlop) {
                                     val now = System.currentTimeMillis()
                                     if (now - lastTapAt < 300L) {
                                         lastTapAt = 0L
+                                        pendingTapJob?.cancel()
+                                        pendingTapJob = null
                                         val video = currentVideo
                                         if (video != null && keepLocked.add(video.uri.toString())) {
                                             keptFlashCount += 1
                                             val nextVideo = videos.getOrNull(currentIndex + 1) ?: videos.getOrNull(currentIndex - 1)
                                             if (nextVideo == null) onKeep(video) else swipeScope.launch { slideToVideo(nextVideo) { onKeep(video) } }
                                         }
-                                        return@awaitEachGesture
+                                    } else {
+                                        lastTapAt = now
+                                        pendingTapJob?.cancel()
+                                        pendingTapJob = swipeScope.launch {
+                                            delay(300L)
+                                            if (lastTapAt == now) {
+                                                lastTapAt = 0L
+                                                togglePlayback()
+                                            }
+                                        }
                                     }
-                                    lastTapAt = now
                                     return@awaitEachGesture
                                 }
                                 val nextIndex = when {
