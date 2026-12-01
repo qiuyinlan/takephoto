@@ -2809,11 +2809,11 @@ private fun PhotoPreviewScreen(
         Box(Modifier.fillMaxWidth().weight(1f)) {
             VerticalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxSize().padding(if (expandedImage) 0.dp else 12.dp).padding(end = 64.dp),
+                modifier = Modifier.fillMaxSize(),
                 beyondViewportPageCount = 1,
                 key = { page -> photos[page].uri },
             ) { page ->
-                ZoomablePhotoPageImage(photos[page], onLongPress = { expandedImage = true })
+                ZoomablePhotoPageImage(photos[page], onLongPress = { expandedImage = !expandedImage })
             }
         }
     }
@@ -2853,6 +2853,7 @@ private fun PhotoViewerScreen(
     val keepLocked = remember { mutableSetOf<String>() }
     val latestOnMove = rememberUpdatedState(onMove)
 
+    var ignoreNextSettle by remember { mutableStateOf(false) }
     // 本组照片在浏览期间保持稳定：保留不从这里移除，可以来回滑
     fun dropLocally(photo: PhotoItem) {
         val index = items.indexOfFirst { it.uri == photo.uri }
@@ -2861,6 +2862,7 @@ private fun PhotoViewerScreen(
         items = next
         if (next.isEmpty()) { onClose(); return }
         val target = index.coerceIn(0, next.lastIndex)
+        ignoreNextSettle = true
         scope.launch { pagerState.scrollToPage(target) }
     }
 
@@ -2896,15 +2898,19 @@ private fun PhotoViewerScreen(
         }
     }
     BackHandler(onBack = onClose)
-    // 往上滑到下一张 = 默认保留刚才那张；往下滑回来不重复保留
+    // 上滑 = 保留刚才那张；下滑 = 删除刚才那张；两种情况都往下走一张
     var lastSettledPage by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(pagerState.settledPage) {
         val page = pagerState.settledPage
         val previousPage = lastSettledPage
         lastSettledPage = page
-        if (previousPage != null && page > previousPage) {
-            items.getOrNull(previousPage)?.let { prev -> keepPhoto(prev) }
+        if (ignoreNextSettle) {
+            ignoreNextSettle = false
+            return@LaunchedEffect
         }
+        if (previousPage == null || previousPage == page) return@LaunchedEffect
+        val previousPhoto = items.getOrNull(previousPage) ?: return@LaunchedEffect
+        if (page > previousPage) keepPhoto(previousPhoto) else deletePhoto(previousPhoto)
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         VerticalPager(
@@ -2933,7 +2939,7 @@ private fun PhotoViewerScreen(
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
                 Column(Modifier.weight(1f)) {
                     Text("${pagerState.currentPage + 1} / ${items.size}", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("双击删除 · 上滑保留", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    Text("上滑保留 · 下滑删除 · 双击删除", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
                 IconButton(onClick = onUndo, enabled = canUndo) {
                     Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Color.White else Color.White.copy(alpha = .35f))
@@ -2991,7 +2997,12 @@ private fun PhotoViewerScreen(
                             val photo = items.getOrNull(pagerState.currentPage) ?: return@clickable
                             keepPhoto(photo)
                             val page = pagerState.currentPage
-                            if (page < items.lastIndex) scope.launch { pagerState.animateScrollToPage(page + 1) } else onClose()
+                            if (page < items.lastIndex) {
+                                ignoreNextSettle = true
+                                scope.launch { pagerState.animateScrollToPage(page + 1) }
+                            } else {
+                                onClose()
+                            }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
