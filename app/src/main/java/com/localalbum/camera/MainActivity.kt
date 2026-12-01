@@ -2662,7 +2662,6 @@ private fun CategoryPhotosScreen(
             stagedCount = stagedPhotos.size,
             canUndo = canUndo,
             onUndo = onUndo,
-            advanceOnKeep = true,
         )
     }
     previewIndex?.let { index ->
@@ -2836,26 +2835,35 @@ private fun PhotoViewerScreen(
     canUndo: Boolean,
     onUndo: () -> Unit,
     autoPlayEnabled: Boolean = false,
-    advanceOnKeep: Boolean = false,
 ) {
-    if (photos.isEmpty()) { onClose(); return }
+    val startItems = remember { photos }
+    var items by remember { mutableStateOf(startItems) }
+    if (items.isEmpty()) { onClose(); return }
     val context = LocalContext.current
-    val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, photos.lastIndex), pageCount = { photos.size })
+    val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, startItems.lastIndex), pageCount = { items.size })
     val scope = rememberCoroutineScope()
     var autoPlaying by remember { mutableStateOf(false) }
     var autoDeleteDelayMillis by remember { mutableStateOf(1500L) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var expandedImage by remember { mutableStateOf(false) }
-    var stageInProgress by remember { mutableStateOf(false) }
     var pendingPhotoMove by remember { mutableStateOf<Pair<PhotoItem, Category>?>(null) }
     var keptFlashCount by remember { mutableStateOf(0) }
     var deleteFlashCount by remember { mutableStateOf(0) }
     val deleteLocked = remember { mutableSetOf<String>() }
+    val keepLocked = remember { mutableSetOf<String>() }
     val latestOnMove = rememberUpdatedState(onMove)
-    LaunchedEffect(initialIndex) {
-        val targetPage = initialIndex.coerceIn(0, photos.lastIndex)
-        if (pagerState.currentPage != targetPage) pagerState.scrollToPage(targetPage)
+
+    // 本组照片在浏览期间保持稳定：保留不从这里移除，可以来回滑
+    fun dropLocally(photo: PhotoItem) {
+        val index = items.indexOfFirst { it.uri == photo.uri }
+        if (index < 0) return
+        val next = items.filterNot { it.uri == photo.uri }
+        items = next
+        if (next.isEmpty()) { onClose(); return }
+        val target = index.coerceIn(0, next.lastIndex)
+        scope.launch { pagerState.scrollToPage(target) }
     }
+
     val photoMoveRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         val move = pendingPhotoMove
         pendingPhotoMove = null
@@ -2864,45 +2872,38 @@ private fun PhotoViewerScreen(
                 .onFailure { Toast.makeText(context, "照片移动失败，仍保留在原位置", Toast.LENGTH_SHORT).show() }
         }
     }
-    val currentPhoto = photos.getOrNull(pagerState.currentPage)
-    suspend fun stagePhoto(photo: PhotoItem) {
-        if (stageInProgress) return
-        stageInProgress = true
-        onStageDelete(photo, true)
-        stageInProgress = false
+    val currentPhoto = items.getOrNull(pagerState.currentPage.coerceIn(0, items.lastIndex))
+
+    fun deletePhoto(photo: PhotoItem) {
+        if (!deleteLocked.add(photo.uri.toString())) return
+        if (autoPlayEnabled) autoPlaying = false
+        deleteFlashCount += 1
+        dropLocally(photo)
+        // 先把动画和画面刷出去，再做真正的暂存删除，避免点了半天没反应
+        scope.launch { delay(16); onStageDelete(photo, true) }
     }
-    val keepLocked = remember { mutableSetOf<String>() }
+    fun keepPhoto(photo: PhotoItem) {
+        if (!keepLocked.add(photo.uri.toString())) return
+        keptFlashCount += 1
+        scope.launch { delay(16); onKeep(photo) }
+    }
+
     LaunchedEffect(currentPhoto?.uri) { expandedImage = false }
     LaunchedEffect(autoPlayEnabled, autoPlaying, autoDeleteDelayMillis, currentPhoto?.uri) {
         if (autoPlayEnabled && autoPlaying) {
             delay(autoDeleteDelayMillis)
-            currentPhoto?.let { stagePhoto(it) }
+            currentPhoto?.let { deletePhoto(it) }
         }
     }
     BackHandler(onBack = onClose)
-    // 滑动到下一张 = 默认保留上一张；双击 = 删除当前张
-    var lastSettledUri by remember { mutableStateOf<String?>(null) }
-    var anchorUri by remember { mutableStateOf<String?>(null) }
-    val suppressedKeepUris = remember { mutableSetOf<String>() }
+    // 往上滑到下一张 = 默认保留刚才那张；往下滑回来不重复保留
+    var lastSettledPage by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(pagerState.settledPage) {
-        val shown = photos.getOrNull(pagerState.settledPage) ?: return@LaunchedEffect
-        val previous = lastSettledUri
-        lastSettledUri = shown.uri.toString()
-        if (previous != null && previous != shown.uri.toString() && previous !in suppressedKeepUris) {
-            photos.firstOrNull { it.uri.toString() == previous }?.let { prev ->
-                anchorUri = shown.uri.toString()
-                onKeep(prev)
-            }
-        }
-        suppressedKeepUris.clear()
-    }
-    LaunchedEffect(photos) {
-        val anchor = anchorUri ?: return@LaunchedEffect
-        val index = photos.indexOfFirst { it.uri.toString() == anchor }
-        if (index >= 0) {
-            if (pagerState.currentPage != index) pagerState.scrollToPage(index)
-            lastSettledUri = anchor
-            anchorUri = null
+        val page = pagerState.settledPage
+        val previousPage = lastSettledPage
+        lastSettledPage = page
+        if (previousPage != null && page > previousPage) {
+            items.getOrNull(previousPage)?.let { prev -> keepPhoto(prev) }
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -2910,21 +2911,13 @@ private fun PhotoViewerScreen(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
-            key = { page -> photos[page].uri },
+            key = { page -> items[page].uri },
         ) { page ->
-            val pagePhoto = photos[page]
+            val pagePhoto = items[page]
             ZoomablePhotoPageImage(
                 pagePhoto,
                 onLongPress = { expandedImage = !expandedImage },
-                onDoubleTap = {
-                    // 双击删除：浮现叉叉
-                    if (deleteLocked.add(pagePhoto.uri.toString())) {
-                        if (autoPlayEnabled) autoPlaying = false
-                        suppressedKeepUris.add(pagePhoto.uri.toString())
-                        deleteFlashCount += 1
-                        scope.launch { stagePhoto(pagePhoto) }
-                    }
-                },
+                onDoubleTap = { deletePhoto(pagePhoto) },
             )
         }
         if (!expandedImage) {
@@ -2939,8 +2932,8 @@ private fun PhotoViewerScreen(
             ) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
                 Column(Modifier.weight(1f)) {
-                    Text("${pagerState.currentPage + 1} / ${photos.size}", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("双击删除 · 滑动保留", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    Text("${pagerState.currentPage + 1} / ${items.size}", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("双击删除 · 上滑保留", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
                 IconButton(onClick = onUndo, enabled = canUndo) {
                     Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Color.White else Color.White.copy(alpha = .35f))
@@ -2992,30 +2985,26 @@ private fun PhotoViewerScreen(
                 Box(
                     Modifier
                         .size(46.dp)
-                        .background(Color.White.copy(alpha = .92f), CircleShape)
+                        .background(Color.Black.copy(alpha = .45f), CircleShape)
                         .clickable {
                             autoPlaying = false
-                            val photo = photos.getOrNull(pagerState.currentPage) ?: return@clickable
-                            if (keepLocked.add(photo.uri.toString())) {
-                                suppressedKeepUris.add(photo.uri.toString())
-                                keptFlashCount += 1
-                                onKeep(photo)
-                            }
+                            val photo = items.getOrNull(pagerState.currentPage) ?: return@clickable
+                            keepPhoto(photo)
+                            val page = pagerState.currentPage
+                            if (page < items.lastIndex) scope.launch { pagerState.animateScrollToPage(page + 1) } else onClose()
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Filled.Check, contentDescription = "保留", tint = Ink, modifier = Modifier.size(26.dp))
+                    Icon(Icons.Filled.Check, contentDescription = "保留", tint = Color.White, modifier = Modifier.size(26.dp))
                 }
                 Box(
                     Modifier
                         .size(46.dp)
                         .background(Color.Black.copy(alpha = .45f), CircleShape)
-                        .clickable(enabled = !stageInProgress) {
+                        .clickable {
                             autoPlaying = false
-                            val photo = photos.getOrNull(pagerState.currentPage) ?: return@clickable
-                            suppressedKeepUris.add(photo.uri.toString())
-                            deleteFlashCount += 1
-                            scope.launch { stagePhoto(photo) }
+                            val photo = items.getOrNull(pagerState.currentPage) ?: return@clickable
+                            deletePhoto(photo)
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -3053,9 +3042,9 @@ private fun PhotoViewerScreen(
                         TextButton(
                             onClick = {
                                 val photo = currentPhoto ?: return@TextButton
-                                suppressedKeepUris.add(photo.uri.toString())
                                 try {
                                     onMove(photo, target)
+                                    dropLocally(photo)
                                 } catch (error: android.app.RecoverableSecurityException) {
                                     pendingPhotoMove = photo to target
                                     photoMoveRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(error.userAction.actionIntent.intentSender).build())
