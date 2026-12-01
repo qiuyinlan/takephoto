@@ -70,8 +70,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
@@ -159,6 +162,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Job
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -2702,11 +2706,9 @@ private fun Modifier.photoGridDragSelection(
                     val deltaFromDown = point - down.position
                     if (!directionLocked && deltaFromDown.getDistance() > viewConfiguration.touchSlop) {
                         directionLocked = true
-                        // A mainly vertical first movement belongs to LazyVerticalGrid scrolling.
-                        // Once the gesture starts horizontally, it stays in selection mode even
-                        // when the user turns upward or downward later.
-                        selectingDrag = kotlin.math.abs(deltaFromDown.x) > kotlin.math.abs(deltaFromDown.y) * 1.5f
-                        if (!selectingDrag) break
+                        // 照片浏览已改成上下滑动，网格里的拖动选择不再和纵向滚动冲突，
+                        // 所以任何方向拖动都进入选择模式。
+                        selectingDrag = true
                         change.consume()
                         visited.add(startPhoto.uri)
                         latestOnSelectionChange.value(startPhoto.uri, shouldSelect)
@@ -2841,6 +2843,7 @@ private fun PhotoViewerScreen(
     var expandedImage by remember { mutableStateOf(false) }
     var stageInProgress by remember { mutableStateOf(false) }
     var pendingPhotoMove by remember { mutableStateOf<Pair<PhotoItem, Category>?>(null) }
+    var keptFlashCount by remember { mutableStateOf(0) }
     val latestOnMove = rememberUpdatedState(onMove)
     LaunchedEffect(initialIndex, photos.size) {
         val targetPage = initialIndex.coerceIn(0, photos.lastIndex)
@@ -2861,6 +2864,7 @@ private fun PhotoViewerScreen(
         onStageDelete(photo, true)
         stageInProgress = false
     }
+    val keepLocked = remember { mutableSetOf<String>() }
     LaunchedEffect(currentPhoto?.uri) { expandedImage = false }
     LaunchedEffect(autoPlayEnabled, autoPlaying, autoDeleteDelayMillis, currentPhoto?.uri) {
         if (autoPlayEnabled && autoPlaying) {
@@ -2871,12 +2875,13 @@ private fun PhotoViewerScreen(
     BackHandler(onBack = onClose)
     Column(Modifier.fillMaxSize().background(Color.Black)) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            HorizontalPager(
+            VerticalPager(
                 state = pagerState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = 72.dp, bottom = 170.dp)
-                    .padding(if (expandedImage) 0.dp else 12.dp),
+                    .padding(if (expandedImage) 0.dp else 12.dp)
+                    .padding(end = 64.dp),
                 beyondViewportPageCount = 1,
                 key = { page -> photos[page].uri },
             ) { page ->
@@ -2884,6 +2889,13 @@ private fun PhotoViewerScreen(
                 ZoomablePhotoPageImage(
                     pagePhoto,
                     onLongPress = { expandedImage = true },
+                    onDoubleTap = {
+                        if (keepLocked.add(pagePhoto.uri.toString())) {
+                            if (autoPlayEnabled) autoPlaying = false
+                            onKeep(pagePhoto)
+                            keptFlashCount += 1
+                        }
+                    },
                 )
             }
             Column(Modifier.fillMaxSize().padding(WindowInsets.safeDrawing.asPaddingValues()).zIndex(3f)) {
@@ -2892,7 +2904,7 @@ private fun PhotoViewerScreen(
                     Column(Modifier.weight(1f)) {
                         Text("整理照片", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text("${pagerState.currentPage + 1} / ${photos.size}", color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.labelSmall)
-                        Text("左右滑动切换照片", color = Color.White.copy(alpha = .62f), style = MaterialTheme.typography.labelSmall)
+                        Text("上下滑动切换照片", color = Color.White.copy(alpha = .62f), style = MaterialTheme.typography.labelSmall)
                     }
                     IconButton(onClick = onUndo, enabled = canUndo) {
                         Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Color.White else Color.White.copy(alpha = .35f))
@@ -2908,7 +2920,7 @@ private fun PhotoViewerScreen(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                Surface(color = Color(0xFF111111).copy(alpha = .92f), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color(0xFF111111).copy(alpha = .92f), modifier = Modifier.weight(1f)) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2942,32 +2954,42 @@ private fun PhotoViewerScreen(
                         }
                     }
                 }
+                // 底部：分类在上，照片信息在下；右侧竖排操作键
                 Column(Modifier.fillMaxWidth().background(Color(0xFF111111)).padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 14.dp, vertical = 6.dp)) {
-                    Text(formatMediaDate(currentPhoto?.dateMillis ?: 0L), color = Color.White.copy(alpha = .72f), maxLines = 1, style = MaterialTheme.typography.labelSmall, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp))
-                    Text(currentPhoto?.name.orEmpty(), color = Color.White, maxLines = 1, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.padding(end = 64.dp)) {
+                        Text(formatMediaDate(currentPhoto?.dateMillis ?: 0L), color = Color.White.copy(alpha = .72f), maxLines = 1, style = MaterialTheme.typography.labelSmall, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp))
+                        Text(currentPhoto?.name.orEmpty(), color = Color.White, maxLines = 1, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp))
+                    }
+                }
+                // 右侧竖排操作键：播放 / 保留(✓) / 删除(✗)
+                Column(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 10.dp)
+                        .zIndex(5f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row {
                         if (autoPlayEnabled) {
                             Box {
-                                Column(
-                                    modifier = Modifier
-                                        .width(40.dp)
+                                Box(
+                                    Modifier
+                                        .size(48.dp)
+                                        .background(Color.White.copy(alpha = .12f), CircleShape)
                                         .combinedClickable(
                                             onClick = { autoPlaying = !autoPlaying },
                                             onLongClick = { speedMenuExpanded = true },
                                         ),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Box(
-                                        Modifier.size(40.dp).background(Color.White.copy(alpha = .12f), CircleShape),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            if (autoPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
+                                    Icon(
+                                        if (autoPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                        contentDescription = if (autoPlaying) "暂停自动整理" else "开始自动整理",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(24.dp),
+                                    )
                                 }
                                 DropdownMenu(
                                     expanded = speedMenuExpanded,
@@ -3029,27 +3051,93 @@ private fun PhotoViewerScreen(
                                 }
                             }
                         }
-                        Button(onClick = {
-                            val page = pagerState.currentPage
-                            photos.getOrNull(page)?.let(onKeep)
-                            autoPlaying = false
-                            if (advanceOnKeep) {
-                                if (page < photos.lastIndex) scope.launch { pagerState.animateScrollToPage(page + 1) }
-                                else onClose()
-                            }
-                        }, modifier = Modifier.width(80.dp).pressFeedback(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Ink)) {
-                            Text("保留", maxLines = 1)
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .background(Color.White, CircleShape)
+                                .clickable {
+                                    val page = pagerState.currentPage
+                                    photos.getOrNull(page)?.let(onKeep)
+                                    autoPlaying = false
+                                    if (advanceOnKeep) {
+                                        if (page < photos.lastIndex) scope.launch { pagerState.animateScrollToPage(page + 1) }
+                                        else onClose()
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Check, contentDescription = "保留", tint = Ink, modifier = Modifier.size(28.dp))
                         }
-                        Button(onClick = {
-                            autoPlaying = false
-                            currentPhoto?.let { photo -> scope.launch { stagePhoto(photo) } }
-                        }, enabled = !stageInProgress, modifier = Modifier.weight(1f).pressFeedback(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF343434), contentColor = Color.White)) {
-                            Icon(Icons.Filled.DeleteOutline, null)
-                            Text("  暂存删除", maxLines = 1, softWrap = false)
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .background(Color(0xFF343434), CircleShape)
+                                .clickable(enabled = !stageInProgress) {
+                                    autoPlaying = false
+                                    currentPhoto?.let { photo -> scope.launch { stagePhoto(photo) } }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "暂存删除", tint = Color.White, modifier = Modifier.size(26.dp))
                         }
                     }
                 }
+                if (keptFlashCount > 0) {
+                    KeepLikeOverlay(
+                        trigger = keptFlashCount,
+                        modifier = Modifier.fillMaxSize().zIndex(6f).padding(bottom = 170.dp),
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun KeepLikeOverlay(trigger: Int, modifier: Modifier = Modifier) {
+    var burstKey by remember { mutableStateOf(0) }
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(trigger) {
+        if (trigger <= 0) return@LaunchedEffect
+        burstKey += 1
+        visible = true
+        delay(650)
+        visible = false
+    }
+    if (!visible) return
+    val progress = remember(burstKey) { Animatable(0f) }
+    LaunchedEffect(burstKey) {
+        progress.snapTo(0f)
+        progress.animateTo(1f, animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing))
+    }
+    val p = progress.value
+    val scale = if (p < 0.35f) 0.6f + (p / 0.35f) * 0.7f else 1.3f - (p - 0.35f) / 0.65f * 0.3f
+    val alpha = if (p < 0.6f) 1f else (1f - (p - 0.6f) / 0.4f).coerceIn(0f, 1f)
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(148.dp)
+                .graphicsLayer { scaleX = scale; scaleY = scale; this.alpha = alpha },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = "保留",
+                tint = Color.White,
+                modifier = Modifier.size(112.dp).graphicsLayer { this.alpha = 0.42f },
+            )
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(84.dp).graphicsLayer { this.alpha = 0.8f },
+            )
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = null,
+                tint = Color(0xFFB9E7C8),
+                modifier = Modifier.size(64.dp).graphicsLayer { this.alpha = 0.35f },
+            )
         }
     }
 }
@@ -3065,7 +3153,7 @@ private fun PhotoPageImage(photo: PhotoItem) {
 }
 
 @Composable
-private fun ZoomablePhotoPageImage(photo: PhotoItem, onLongPress: (() -> Unit)? = null) {
+private fun ZoomablePhotoPageImage(photo: PhotoItem, onLongPress: (() -> Unit)? = null, onDoubleTap: (() -> Unit)? = null) {
     val context = LocalContext.current
     val bitmapState = produceState<Bitmap?>(initialValue = null, key1 = photo.uri) {
         value = loadPhotoBitmap(context, photo, 4096)
@@ -3091,8 +3179,11 @@ private fun ZoomablePhotoPageImage(photo: PhotoItem, onLongPress: (() -> Unit)? 
             }
             .pointerInput(photo.uri) {
                 detectTapGestures(onLongPress = onLongPress?.let { callback -> { _: Offset -> callback() } }, onDoubleTap = {
-                    scale = if (scale > 1.05f) 1f else 2f
-                    if (scale == 1f) translation = Offset.Zero
+                    if (onDoubleTap != null) onDoubleTap()
+                    else {
+                        scale = if (scale > 1.05f) 1f else 2f
+                        if (scale == 1f) translation = Offset.Zero
+                    }
                 })
             },
         contentAlignment = Alignment.Center,
