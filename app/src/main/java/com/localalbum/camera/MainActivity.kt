@@ -2790,6 +2790,96 @@ private fun PhotoPreviewScreen(
     var expandedImage by remember { mutableStateOf(false) }
     LaunchedEffect(currentPhoto?.uri) { currentPhoto?.let(onSeen) }
     BackHandler(onBack = onClose)
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        Surface(color = Color.Black, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Text(currentPhoto?.name.orEmpty(), color = Color.White, maxLines = 1, style = MaterialTheme.typography.bodySmall)
+                Text(formatMediaDate(currentPhoto?.dateMillis ?: 0L), color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall)
+            }
+            Text("${pagerState.currentPage + 1} / ${photos.size}", color = Color.White, style = MaterialTheme.typography.labelLarge)
+            IconButton(onClick = { currentPhoto?.let { sharePhoto(context, it) } }, enabled = currentPhoto != null) {
+                Icon(Icons.Filled.Share, "分享照片", tint = Color.White)
+            }
+        }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            VerticalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize().padding(if (expandedImage) 0.dp else 12.dp).padding(end = 64.dp),
+                beyondViewportPageCount = 1,
+                key = { page -> photos[page].uri },
+            ) { page ->
+                ZoomablePhotoPageImage(photos[page], onLongPress = { expandedImage = true })
+            }
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalFoundationApi::class)
+private fun PhotoViewerScreen(
+    photos: List<PhotoItem>,
+    initialIndex: Int,
+    categories: List<Category>,
+    onClose: () -> Unit,
+    onOpenTrash: () -> Unit,
+    onStageDelete: (PhotoItem, Boolean) -> Unit,
+    onMove: (PhotoItem, Category) -> Unit,
+    onKeep: (PhotoItem) -> Unit = {},
+    onSeen: (PhotoItem) -> Unit = {},
+    stagedCount: Int,
+    canUndo: Boolean,
+    onUndo: () -> Unit,
+    autoPlayEnabled: Boolean = false,
+    advanceOnKeep: Boolean = false,
+) {
+    if (photos.isEmpty()) { onClose(); return }
+    val context = LocalContext.current
+    val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, photos.lastIndex), pageCount = { photos.size })
+    val scope = rememberCoroutineScope()
+    var autoPlaying by remember { mutableStateOf(false) }
+    var autoDeleteDelayMillis by remember { mutableStateOf(1500L) }
+    var speedMenuExpanded by remember { mutableStateOf(false) }
+    var expandedImage by remember { mutableStateOf(false) }
+    var stageInProgress by remember { mutableStateOf(false) }
+    var pendingPhotoMove by remember { mutableStateOf<Pair<PhotoItem, Category>?>(null) }
+    var keptFlashCount by remember { mutableStateOf(0) }
+    var deleteFlashCount by remember { mutableStateOf(0) }
+    val deleteLocked = remember { mutableSetOf<String>() }
+    val latestOnMove = rememberUpdatedState(onMove)
+    LaunchedEffect(initialIndex) {
+        val targetPage = initialIndex.coerceIn(0, photos.lastIndex)
+        if (pagerState.currentPage != targetPage) pagerState.scrollToPage(targetPage)
+    }
+    val photoMoveRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val move = pendingPhotoMove
+        pendingPhotoMove = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && move != null) {
+            runCatching { latestOnMove.value(move.first, move.second) }
+                .onFailure { Toast.makeText(context, "照片移动失败，仍保留在原位置", Toast.LENGTH_SHORT).show() }
+        }
+    }
+    val currentPhoto = photos.getOrNull(pagerState.currentPage)
+    suspend fun stagePhoto(photo: PhotoItem) {
+        if (stageInProgress) return
+        stageInProgress = true
+        onStageDelete(photo, true)
+        stageInProgress = false
+    }
+    val keepLocked = remember { mutableSetOf<String>() }
+    LaunchedEffect(currentPhoto?.uri) { expandedImage = false }
+    LaunchedEffect(autoPlayEnabled, autoPlaying, autoDeleteDelayMillis, currentPhoto?.uri) {
+        if (autoPlayEnabled && autoPlaying) {
+            delay(autoDeleteDelayMillis)
+            currentPhoto?.let { stagePhoto(it) }
+        }
+    }
+    BackHandler(onBack = onClose)
     // 滑动到下一张 = 默认保留上一张；双击 = 删除当前张
     var lastSettledUri by remember { mutableStateOf<String?>(null) }
     var anchorUri by remember { mutableStateOf<String?>(null) }
@@ -2849,8 +2939,8 @@ private fun PhotoPreviewScreen(
             ) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
                 Column(Modifier.weight(1f)) {
-                    Text("整理照片", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("${pagerState.currentPage + 1} / ${photos.size} · 双击删除 · 滑动保留", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    Text("${pagerState.currentPage + 1} / ${photos.size}", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("双击删除 · 滑动保留", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
                 IconButton(onClick = onUndo, enabled = canUndo) {
                     Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Color.White else Color.White.copy(alpha = .35f))
@@ -2875,22 +2965,29 @@ private fun PhotoPreviewScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (autoPlayEnabled) {
-                    Box {
-                        Box(
-                            Modifier
-                                .size(46.dp)
-                                .background(Color.Black.copy(alpha = .45f), CircleShape)
-                                .clickable { autoPlaying = !autoPlaying },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                if (autoPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (autoPlaying) "暂停自动整理" else "开始自动整理",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .background(Color.Black.copy(alpha = .45f), CircleShape)
+                            .combinedClickable(
+                                onClick = { autoPlaying = !autoPlaying },
+                                onLongClick = { speedMenuExpanded = true },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (autoPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (autoPlaying) "暂停自动整理" else "开始自动整理",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
+                    AutoSpeedMenu(
+                        expanded = speedMenuExpanded,
+                        delayMillis = autoDeleteDelayMillis,
+                        onDismiss = { speedMenuExpanded = false },
+                        onPick = { autoDeleteDelayMillis = it; speedMenuExpanded = false },
+                    )
                 }
                 Box(
                     Modifier
@@ -2995,7 +3092,6 @@ private fun PhotoPreviewScreen(
         }
     }
 }
-
 @Composable
 private fun DeleteBurstOverlay(trigger: Int, modifier: Modifier = Modifier) {
     var burstKey by remember { mutableStateOf(0) }
@@ -3035,6 +3131,70 @@ private fun DeleteBurstOverlay(trigger: Int, modifier: Modifier = Modifier) {
                 tint = Color.White,
                 modifier = Modifier.size(84.dp).graphicsLayer { this.alpha = 0.9f },
             )
+        }
+    }
+}
+
+@Composable
+private fun AutoSpeedMenu(
+    expanded: Boolean,
+    delayMillis: Long,
+    onDismiss: () -> Unit,
+    onPick: (Long) -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = Color(0xFFF3FAFC),
+        modifier = Modifier.width(248.dp),
+    ) {
+        Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                "自动整理速度",
+                color = Ink,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            Text(
+                "每张照片停留时间",
+                color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
+            )
+            listOf(1000L, 1500L, 2000L, 2500L).forEach { option ->
+                val selected = option == delayMillis
+                val seconds = option / 1000
+                val label = if (option % 1000 == 0L) "$seconds 秒" else "${seconds}.5 秒"
+                Surface(
+                    onClick = { onPick(option) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) Moss else Color.White,
+                    contentColor = if (selected) Color.White else Ink,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            label,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                        if (selected) {
+                            Text("当前", style = MaterialTheme.typography.labelSmall)
+                            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
         }
     }
 }
