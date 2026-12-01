@@ -19,6 +19,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
       - name: Configure release signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -49,7 +51,9 @@ jobs:
             printf 'keyPassword=%s\n' "$key_password"
           } > keystore.properties
       - name: Build release APK
-        run: bash gradlew assembleRelease
+        run: |
+          chmod +x gradlew
+          bash gradlew assembleRelease
       - name: Generate update manifest
         run: |
           version_name=${GITHUB_REF_NAME#v}
