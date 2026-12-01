@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -23,9 +23,27 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # ubuntu-latest 自带 Android SDK（ANDROID_HOME 已设置），无需额外安装
+      - name: Show SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" || true
       - name: Build debug APK
         run: |
           chmod +x gradlew
-          bash gradlew assembleDebug --stacktrace
+          set -o pipefail
+          bash gradlew assembleDebug --stacktrace 2>&1 | tee build.log
+      # 失败时把日志推到 ci-log 分支，方便本机直接读
+      - name: Publish failure log
+        if: failure()
+        run: |
+          mkdir -p /tmp/ci-log
+          cp build.log /tmp/ci-log/ci-build-failure.log 2>/dev/null || echo "no build.log" > /tmp/ci-log/ci-build-failure.log
+          cd /tmp/ci-log
+          git init -q
+          git checkout -q -b ci-log
+          git config user.email "ci@local"
+          git config user.name "ci"
+          git add -A
+          git commit -q -m "ci: build failure log $(date -u +%FT%TZ)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-log
