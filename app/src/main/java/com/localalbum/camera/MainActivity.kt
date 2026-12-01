@@ -4732,8 +4732,6 @@ private fun VideoReviewScreen(
                                 } else if (kotlin.math.abs(totalVertical) > viewConfiguration.touchSlop) {
                                     swipeJob?.cancel()
                                     swipeScope.launch { swipeOffset.animateTo(0f, tween(180)) }
-                                } else if (releasedChange != null) {
-                                    togglePlayback()
                                 }
                             }
                         }
@@ -4769,7 +4767,7 @@ private fun VideoReviewScreen(
                 // 右侧竖排操作键：播放 / 保留(✓) / 删除(✗)
                 Column(
                     Modifier
-                        .align(Alignment.CenterEnd)
+                        .align(Alignment.End)
                         .padding(end = 10.dp)
                         .zIndex(5f),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -4816,6 +4814,7 @@ private fun VideoReviewScreen(
                         Icon(Icons.Filled.Close, contentDescription = "暂存删除", tint = Color.White, modifier = Modifier.size(26.dp))
                     }
                 }
+                Spacer(Modifier.weight(1f))
                 if (keptFlashCount > 0) {
                     KeepLikeOverlay(trigger = keptFlashCount, modifier = Modifier.fillMaxSize().zIndex(6f))
                 }
