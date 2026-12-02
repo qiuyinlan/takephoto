@@ -97,6 +97,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FlipCameraAndroid
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Lock
@@ -2819,6 +2820,34 @@ private fun PhotoPreviewScreen(
     }
 }
 
+private const val PHOTO_VIEWER_PREFS = "photo_viewer_settings"
+private const val KEY_DOUBLE_TAP_KEEPS = "double_tap_keeps"
+
+@Composable
+private fun ViewerSettingRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) Moss.copy(alpha = .16f) else Color.White,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                label,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink,
+            )
+            if (selected) {
+                Icon(Icons.Filled.Check, contentDescription = null, tint = Moss, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 private fun PhotoViewerScreen(
@@ -2844,7 +2873,6 @@ private fun PhotoViewerScreen(
     val scope = rememberCoroutineScope()
     var autoPlaying by remember { mutableStateOf(false) }
     var autoDeleteDelayMillis by remember { mutableStateOf(1500L) }
-    var speedMenuExpanded by remember { mutableStateOf(false) }
     var expandedImage by remember { mutableStateOf(false) }
     var pendingPhotoMove by remember { mutableStateOf<Pair<PhotoItem, Category>?>(null) }
     var keptFlashCount by remember { mutableStateOf(0) }
@@ -2852,6 +2880,12 @@ private fun PhotoViewerScreen(
     val deleteLocked = remember { mutableSetOf<String>() }
     val keepLocked = remember { mutableSetOf<String>() }
     val latestOnMove = rememberUpdatedState(onMove)
+
+    val viewerPrefs = remember(context) { context.getSharedPreferences(PHOTO_VIEWER_PREFS, Context.MODE_PRIVATE) }
+    var doubleTapKeeps by remember { mutableStateOf(viewerPrefs.getBoolean(KEY_DOUBLE_TAP_KEEPS, true)) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var keptUris by remember { mutableStateOf(setOf<String>()) }
+    var deletedUris by remember { mutableStateOf(setOf<String>()) }
 
     var ignoreNextSettle by remember { mutableStateOf(false) }
     // 本组照片在浏览期间保持稳定：保留不从这里移除，可以来回滑
@@ -2876,17 +2910,22 @@ private fun PhotoViewerScreen(
     }
     val currentPhoto = items.getOrNull(pagerState.currentPage.coerceIn(0, items.lastIndex))
 
-    fun deletePhoto(photo: PhotoItem) {
-        if (!deleteLocked.add(photo.uri.toString())) return
-        if (autoPlayEnabled) autoPlaying = false
+    fun deletePhoto(photo: PhotoItem, stopAutoPlay: Boolean = true) {
+        val key = photo.uri.toString()
+        if (key in keptUris) return
+        if (!deleteLocked.add(key)) return
+        if (autoPlayEnabled && stopAutoPlay) autoPlaying = false
         deleteFlashCount += 1
-        dropLocally(photo)
-        // 先把动画和画面刷出去，再做真正的暂存删除，避免点了半天没反应
+        deletedUris = deletedUris + key
+        // 不再从 items 里移除：一移除页码就错位，会先闪回上一张再跳到下一张
         scope.launch { delay(16); onStageDelete(photo, true) }
     }
     fun keepPhoto(photo: PhotoItem) {
-        if (!keepLocked.add(photo.uri.toString())) return
+        val key = photo.uri.toString()
+        if (key in deletedUris) return
+        if (!keepLocked.add(key)) return
         keptFlashCount += 1
+        keptUris = keptUris + key
         scope.launch { delay(16); onKeep(photo) }
     }
 
@@ -2894,11 +2933,19 @@ private fun PhotoViewerScreen(
     LaunchedEffect(autoPlayEnabled, autoPlaying, autoDeleteDelayMillis, currentPhoto?.uri) {
         if (autoPlayEnabled && autoPlaying) {
             delay(autoDeleteDelayMillis)
-            currentPhoto?.let { deletePhoto(it) }
+            val photo = currentPhoto ?: return@LaunchedEffect
+            deletePhoto(photo, stopAutoPlay = false)
+            val page = pagerState.currentPage
+            if (page < items.lastIndex) {
+                ignoreNextSettle = true
+                pagerState.animateScrollToPage(page + 1)
+            } else {
+                autoPlaying = false
+            }
         }
     }
     BackHandler(onBack = onClose)
-    // 上滑 = 保留刚才那张；下滑 = 删除刚才那张；两种情况都往下走一张
+    // 上下滑只做一件事：按当前模式给刚离开的那张下决定，然后画面已经是下一张
     var lastSettledPage by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(pagerState.settledPage) {
         val page = pagerState.settledPage
@@ -2910,7 +2957,7 @@ private fun PhotoViewerScreen(
         }
         if (previousPage == null || previousPage == page) return@LaunchedEffect
         val previousPhoto = items.getOrNull(previousPage) ?: return@LaunchedEffect
-        if (page > previousPage) keepPhoto(previousPhoto) else deletePhoto(previousPhoto)
+        if (doubleTapKeeps) deletePhoto(previousPhoto) else keepPhoto(previousPhoto)
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         VerticalPager(
@@ -2923,7 +2970,7 @@ private fun PhotoViewerScreen(
             ZoomablePhotoPageImage(
                 pagePhoto,
                 onLongPress = { expandedImage = !expandedImage },
-                onDoubleTap = { deletePhoto(pagePhoto) },
+                onDoubleTap = { if (doubleTapKeeps) keepPhoto(pagePhoto) else deletePhoto(pagePhoto) },
             )
         }
         if (!expandedImage) {
@@ -2939,7 +2986,15 @@ private fun PhotoViewerScreen(
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
                 Column(Modifier.weight(1f)) {
                     Text("${pagerState.currentPage + 1} / ${items.size}", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("上滑保留 · 下滑删除 · 双击删除", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    Text(
+                        if (doubleTapKeeps) "双击保留 · 上下滑删除" else "双击删除 · 上下滑保留",
+                        color = Color.White.copy(alpha = .72f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                    )
+                }
+                IconButton(onClick = { settingsOpen = true }) {
+                    Icon(Icons.Filled.Settings, "浏览设置", tint = Color.White)
                 }
                 IconButton(onClick = onUndo, enabled = canUndo) {
                     Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Color.White else Color.White.copy(alpha = .35f))
@@ -2954,72 +3009,34 @@ private fun PhotoViewerScreen(
                     }
                 }
             }
-            // 右侧竖排悬浮操作键：播放 / 保留(✓) / 删除(✗)
-            Column(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 12.dp)
-                    .zIndex(5f),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (autoPlayEnabled) {
-                    Box(
+            // 当前照片的决策状态：❤️ 保留 / ✗ 已删
+            currentPhoto?.let { photo ->
+                val key = photo.uri.toString()
+                val keptNow = key in keptUris
+                val deletedNow = key in deletedUris
+                if (keptNow || deletedNow) {
+                    Row(
                         Modifier
-                            .size(46.dp)
-                            .background(Color.Black.copy(alpha = .45f), CircleShape)
-                            .combinedClickable(
-                                onClick = { autoPlaying = !autoPlaying },
-                                onLongClick = { speedMenuExpanded = true },
-                            ),
-                        contentAlignment = Alignment.Center,
+                            .align(Alignment.TopStart)
+                            .padding(WindowInsets.safeDrawing.asPaddingValues())
+                            .padding(start = 16.dp, top = 64.dp)
+                            .background(Color.Black.copy(alpha = .5f), RoundedCornerShape(50))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            if (autoPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (autoPlaying) "暂停自动整理" else "开始自动整理",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
+                            if (keptNow) Icons.Filled.Favorite else Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = if (keptNow) Color(0xFFFF5A7A) else Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            if (keptNow) "已保留" else "已删除",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(start = 6.dp),
                         )
                     }
-                    AutoSpeedMenu(
-                        expanded = speedMenuExpanded,
-                        delayMillis = autoDeleteDelayMillis,
-                        onDismiss = { speedMenuExpanded = false },
-                        onPick = { autoDeleteDelayMillis = it; speedMenuExpanded = false },
-                    )
-                }
-                Box(
-                    Modifier
-                        .size(46.dp)
-                        .background(Color.Black.copy(alpha = .45f), CircleShape)
-                        .clickable {
-                            autoPlaying = false
-                            val photo = items.getOrNull(pagerState.currentPage) ?: return@clickable
-                            keepPhoto(photo)
-                            val page = pagerState.currentPage
-                            if (page < items.lastIndex) {
-                                ignoreNextSettle = true
-                                scope.launch { pagerState.animateScrollToPage(page + 1) }
-                            } else {
-                                onClose()
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.Check, contentDescription = "保留", tint = Color.White, modifier = Modifier.size(26.dp))
-                }
-                Box(
-                    Modifier
-                        .size(46.dp)
-                        .background(Color.Black.copy(alpha = .45f), CircleShape)
-                        .clickable {
-                            autoPlaying = false
-                            val photo = items.getOrNull(pagerState.currentPage) ?: return@clickable
-                            deletePhoto(photo)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.Close, contentDescription = "删除", tint = Color.White, modifier = Modifier.size(26.dp))
                 }
             }
             // 底部悬浮：名称 / 日期 / 分类
@@ -3083,6 +3100,51 @@ private fun PhotoViewerScreen(
                     }
                 }
             }
+        }
+        if (settingsOpen) {
+            AlertDialog(
+                onDismissRequest = { settingsOpen = false },
+                title = { Text("照片浏览设置") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("双击照片时", style = MaterialTheme.typography.labelLarge, color = Muted)
+                        ViewerSettingRow("保留（上下滑 = 删除）", doubleTapKeeps) {
+                            doubleTapKeeps = true
+                            viewerPrefs.edit().putBoolean(KEY_DOUBLE_TAP_KEEPS, true).apply()
+                        }
+                        ViewerSettingRow("删除（上下滑 = 保留）", !doubleTapKeeps) {
+                            doubleTapKeeps = false
+                            viewerPrefs.edit().putBoolean(KEY_DOUBLE_TAP_KEEPS, false).apply()
+                        }
+                        if (autoPlayEnabled) {
+                            Spacer(Modifier.height(6.dp))
+                            Text("自动整理", style = MaterialTheme.typography.labelLarge, color = Muted)
+                            ViewerSettingRow(if (autoPlaying) "自动整理：开" else "自动整理：关", autoPlaying) {
+                                autoPlaying = !autoPlaying
+                            }
+                            Text("每张停留", style = MaterialTheme.typography.bodySmall, color = Muted)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(1000L, 1500L, 2000L, 2500L).forEach { option ->
+                                    val selected = option == autoDeleteDelayMillis
+                                    Surface(
+                                        onClick = { autoDeleteDelayMillis = option },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selected) Moss else Color.White,
+                                        contentColor = if (selected) Color.White else Ink,
+                                    ) {
+                                        Text(
+                                            if (option % 1000 == 0L) "${option / 1000} 秒" else "${option / 1000}.5 秒",
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("完成") } },
+            )
         }
         if (keptFlashCount > 0) {
             KeepLikeOverlay(trigger = keptFlashCount, modifier = Modifier.fillMaxSize().zIndex(6f))
