@@ -2822,14 +2822,16 @@ private fun PhotoPreviewScreen(
 
 private const val PHOTO_VIEWER_PREFS = "photo_viewer_settings"
 private const val KEY_DOUBLE_TAP_KEEPS = "double_tap_keeps"
+private const val KEY_SHOW_FLOATING_BUTTONS = "show_floating_buttons"
+private const val KEY_FLOATING_ON_LEFT = "floating_on_left"
 
 @Composable
-private fun ViewerSettingRow(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun ViewerSettingRow(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = if (selected) Moss.copy(alpha = .16f) else Color.White,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -2875,10 +2877,6 @@ private fun PhotoViewerScreen(
     var autoDeleteDelayMillis by remember { mutableStateOf(1500L) }
     var expandedImage by remember { mutableStateOf(false) }
     var pendingPhotoMove by remember { mutableStateOf<Pair<PhotoItem, Category>?>(null) }
-    var keptFlashCount by remember { mutableStateOf(0) }
-    var deleteFlashCount by remember { mutableStateOf(0) }
-    val deleteLocked = remember { mutableSetOf<String>() }
-    val keepLocked = remember { mutableSetOf<String>() }
     val latestOnMove = rememberUpdatedState(onMove)
 
     val viewerPrefs = remember(context) { context.getSharedPreferences(PHOTO_VIEWER_PREFS, Context.MODE_PRIVATE) }
@@ -2886,6 +2884,9 @@ private fun PhotoViewerScreen(
     var settingsOpen by remember { mutableStateOf(false) }
     var keptUris by remember { mutableStateOf(setOf<String>()) }
     var deletedUris by remember { mutableStateOf(setOf<String>()) }
+    var showFloatingButtons by remember { mutableStateOf(viewerPrefs.getBoolean(KEY_SHOW_FLOATING_BUTTONS, true)) }
+    var floatingOnLeft by remember { mutableStateOf(viewerPrefs.getBoolean(KEY_FLOATING_ON_LEFT, false)) }
+    val decisionStack = remember { mutableStateListOf<Pair<String, Boolean>>() }
 
     var ignoreNextSettle by remember { mutableStateOf(false) }
     // 本组照片在浏览期间保持稳定：保留不从这里移除，可以来回滑
@@ -2910,23 +2911,50 @@ private fun PhotoViewerScreen(
     }
     val currentPhoto = items.getOrNull(pagerState.currentPage.coerceIn(0, items.lastIndex))
 
-    fun deletePhoto(photo: PhotoItem, stopAutoPlay: Boolean = true) {
+    // 决定先只记在本地，退出浏览时统一生效，所以随时能改回来
+    fun decidePhoto(photo: PhotoItem, keep: Boolean) {
         val key = photo.uri.toString()
-        if (key in keptUris) return
-        if (!deleteLocked.add(key)) return
-        if (autoPlayEnabled && stopAutoPlay) autoPlaying = false
-        deleteFlashCount += 1
-        deletedUris = deletedUris + key
-        // 不再从 items 里移除：一移除页码就错位，会先闪回上一张再跳到下一张
-        scope.launch { delay(16); onStageDelete(photo, true) }
+        if (keep) {
+            deletedUris = deletedUris - key
+            keptUris = keptUris + key
+        } else {
+            keptUris = keptUris - key
+            deletedUris = deletedUris + key
+        }
+        decisionStack.removeAll { it.first == key }
+        decisionStack.add(key to keep)
     }
-    fun keepPhoto(photo: PhotoItem) {
+    fun toggleDecision(photo: PhotoItem) {
         val key = photo.uri.toString()
-        if (key in deletedUris) return
-        if (!keepLocked.add(key)) return
-        keptFlashCount += 1
-        keptUris = keptUris + key
-        scope.launch { delay(16); onKeep(photo) }
+        val nextKeep = when {
+            key in keptUris -> false
+            key in deletedUris -> true
+            else -> doubleTapKeeps
+        }
+        decidePhoto(photo, nextKeep)
+    }
+    fun undoDecision(): Boolean {
+        val last = decisionStack.removeLastOrNull() ?: return false
+        if (last.second) keptUris = keptUris - last.first else deletedUris = deletedUris - last.first
+        return true
+    }
+    fun goNextPage() {
+        val page = pagerState.currentPage
+        if (page >= items.lastIndex) return
+        ignoreNextSettle = true
+        scope.launch { pagerState.animateScrollToPage(page + 1) }
+    }
+    fun closeAndApply() {
+        val kept = keptUris
+        val deleted = deletedUris
+        items.forEach { photo ->
+            val key = photo.uri.toString()
+            when {
+                key in kept -> onKeep(photo)
+                key in deleted -> onStageDelete(photo, false)
+            }
+        }
+        onClose()
     }
 
     LaunchedEffect(currentPhoto?.uri) { expandedImage = false }
@@ -2934,17 +2962,12 @@ private fun PhotoViewerScreen(
         if (autoPlayEnabled && autoPlaying) {
             delay(autoDeleteDelayMillis)
             val photo = currentPhoto ?: return@LaunchedEffect
-            deletePhoto(photo, stopAutoPlay = false)
-            val page = pagerState.currentPage
-            if (page < items.lastIndex) {
-                ignoreNextSettle = true
-                pagerState.animateScrollToPage(page + 1)
-            } else {
-                autoPlaying = false
-            }
+            val key = photo.uri.toString()
+            if (key !in keptUris && key !in deletedUris) decidePhoto(photo, keep = false)
+            if (pagerState.currentPage < items.lastIndex) goNextPage() else autoPlaying = false
         }
     }
-    BackHandler(onBack = onClose)
+    BackHandler(onBack = { closeAndApply() })
     // 上下滑只做一件事：按当前模式给刚离开的那张下决定，然后画面已经是下一张
     var lastSettledPage by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(pagerState.settledPage) {
@@ -2957,7 +2980,9 @@ private fun PhotoViewerScreen(
         }
         if (previousPage == null || previousPage == page) return@LaunchedEffect
         val previousPhoto = items.getOrNull(previousPage) ?: return@LaunchedEffect
-        if (doubleTapKeeps) deletePhoto(previousPhoto) else keepPhoto(previousPhoto)
+        val key = previousPhoto.uri.toString()
+        if (key in keptUris || key in deletedUris) return@LaunchedEffect
+        decidePhoto(previousPhoto, keep = !doubleTapKeeps)
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         VerticalPager(
@@ -2970,7 +2995,8 @@ private fun PhotoViewerScreen(
             ZoomablePhotoPageImage(
                 pagePhoto,
                 onLongPress = { expandedImage = !expandedImage },
-                onDoubleTap = { if (doubleTapKeeps) keepPhoto(pagePhoto) else deletePhoto(pagePhoto) },
+                onTap = { if (autoPlaying) autoPlaying = false },
+                onDoubleTap = { toggleDecision(pagePhoto); goNextPage() },
             )
         }
         if (!expandedImage) {
@@ -2983,11 +3009,11 @@ private fun PhotoViewerScreen(
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
+                IconButton(onClick = { closeAndApply() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
                 Column(Modifier.weight(1f)) {
                     Text("${pagerState.currentPage + 1} / ${items.size}", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (doubleTapKeeps) "双击保留 · 上下滑删除" else "双击删除 · 上下滑保留",
+                        if (doubleTapKeeps) "双击保留·跳下一张 · 上下滑删除" else "双击删除·跳下一张 · 上下滑保留",
                         color = Color.White.copy(alpha = .72f),
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
@@ -2996,16 +3022,23 @@ private fun PhotoViewerScreen(
                 IconButton(onClick = { settingsOpen = true }) {
                     Icon(Icons.Filled.Settings, "浏览设置", tint = Color.White)
                 }
-                IconButton(onClick = onUndo, enabled = canUndo) {
-                    Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Color.White else Color.White.copy(alpha = .35f))
+                IconButton(
+                    onClick = { if (!undoDecision()) onUndo() },
+                    enabled = decisionStack.isNotEmpty() || canUndo,
+                ) {
+                    Icon(
+                        Icons.Filled.Undo,
+                        "撤回上一步",
+                        tint = if (decisionStack.isNotEmpty() || canUndo) Color.White else Color.White.copy(alpha = .35f),
+                    )
                 }
                 IconButton(onClick = { currentPhoto?.let { sharePhoto(context, it) } }, enabled = currentPhoto != null) {
                     Icon(Icons.Filled.Share, "分享照片", tint = Color.White)
                 }
-                IconButton(onClick = onOpenTrash) {
+                IconButton(onClick = { closeAndApply(); onOpenTrash() }) {
                     Box {
                         Icon(Icons.Filled.DeleteOutline, "照片删除暂存区", tint = Color.White)
-                        CountBadge(stagedCount, Modifier.align(Alignment.TopEnd))
+                        CountBadge(stagedCount + deletedUris.size, Modifier.align(Alignment.TopEnd))
                     }
                 }
             }
@@ -3036,6 +3069,57 @@ private fun PhotoViewerScreen(
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.padding(start = 6.dp),
                         )
+                    }
+                }
+            }
+            // 悬浮按钮：默认显示，可在设置里隐藏 / 换边
+            if (showFloatingButtons && !expandedImage) {
+                Column(
+                    Modifier
+                        .align(if (floatingOnLeft) Alignment.CenterStart else Alignment.CenterEnd)
+                        .padding(start = if (floatingOnLeft) 12.dp else 0.dp, end = if (floatingOnLeft) 0.dp else 12.dp)
+                        .zIndex(5f),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (autoPlayEnabled) {
+                        Box(
+                            Modifier
+                                .size(46.dp)
+                                .background(Color.Black.copy(alpha = .45f), CircleShape)
+                                .clickable { autoPlaying = !autoPlaying },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (autoPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (autoPlaying) "暂停自动整理" else "开始自动整理",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .background(Color.Black.copy(alpha = .45f), CircleShape)
+                            .clickable {
+                                currentPhoto?.let { photo ->
+                                    decidePhoto(photo, keep = true)
+                                    goNextPage()
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Check, contentDescription = "保留", tint = Color.White, modifier = Modifier.size(26.dp))
+                    }
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .background(Color.Black.copy(alpha = .45f), CircleShape)
+                            .clickable { currentPhoto?.let { photo -> decidePhoto(photo, keep = false) } },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "删除", tint = Color.White, modifier = Modifier.size(26.dp))
                     }
                 }
             }
@@ -3075,19 +3159,21 @@ private fun PhotoViewerScreen(
                                     dropLocally(photo)
                                 } catch (error: android.app.RecoverableSecurityException) {
                                     pendingPhotoMove = photo to target
+                                    Toast.makeText(context, "要移到「${target.name}」，系统会问是否允许修改这张照片", Toast.LENGTH_SHORT).show()
                                     photoMoveRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(error.userAction.actionIntent.intentSender).build())
                                 } catch (_: SecurityException) {
                                     if (Build.VERSION.SDK_INT >= 30) {
                                         runCatching {
                                             val request = MediaStore.createWriteRequest(context.contentResolver, listOf(photo.uri))
                                             pendingPhotoMove = photo to target
+                                            Toast.makeText(context, "要移到「${target.name}」，系统会问是否允许修改这张照片", Toast.LENGTH_SHORT).show()
                                             photoMoveRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
                                         }.onFailure {
                                             pendingPhotoMove = null
-                                            Toast.makeText(context, "无法请求照片写入权限，照片仍保留在原位置", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "没有权限修改照片，无法移到「${target.name}」", Toast.LENGTH_SHORT).show()
                                         }
                                     } else {
-                                        Toast.makeText(context, "照片移动失败，仍保留在原位置", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "系统版本过低，无法移到「${target.name}」", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             },
@@ -3115,6 +3201,22 @@ private fun PhotoViewerScreen(
                         ViewerSettingRow("删除（上下滑 = 保留）", !doubleTapKeeps) {
                             doubleTapKeeps = false
                             viewerPrefs.edit().putBoolean(KEY_DOUBLE_TAP_KEEPS, false).apply()
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("悬浮按钮", style = MaterialTheme.typography.labelLarge, color = Muted)
+                        ViewerSettingRow(if (showFloatingButtons) "显示" else "隐藏", showFloatingButtons) {
+                            showFloatingButtons = !showFloatingButtons
+                            viewerPrefs.edit().putBoolean(KEY_SHOW_FLOATING_BUTTONS, showFloatingButtons).apply()
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ViewerSettingRow("显示在左侧", floatingOnLeft, Modifier.weight(1f)) {
+                                floatingOnLeft = true
+                                viewerPrefs.edit().putBoolean(KEY_FLOATING_ON_LEFT, true).apply()
+                            }
+                            ViewerSettingRow("显示在右侧", !floatingOnLeft, Modifier.weight(1f)) {
+                                floatingOnLeft = false
+                                viewerPrefs.edit().putBoolean(KEY_FLOATING_ON_LEFT, false).apply()
+                            }
                         }
                         if (autoPlayEnabled) {
                             Spacer(Modifier.height(6.dp))
@@ -3145,12 +3247,6 @@ private fun PhotoViewerScreen(
                 },
                 confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("完成") } },
             )
-        }
-        if (keptFlashCount > 0) {
-            KeepLikeOverlay(trigger = keptFlashCount, modifier = Modifier.fillMaxSize().zIndex(6f))
-        }
-        if (deleteFlashCount > 0) {
-            DeleteBurstOverlay(trigger = deleteFlashCount, modifier = Modifier.fillMaxSize().zIndex(6f))
         }
     }
 }
@@ -3321,7 +3417,12 @@ private fun PhotoPageImage(photo: PhotoItem) {
 }
 
 @Composable
-private fun ZoomablePhotoPageImage(photo: PhotoItem, onLongPress: (() -> Unit)? = null, onDoubleTap: (() -> Unit)? = null) {
+private fun ZoomablePhotoPageImage(
+    photo: PhotoItem,
+    onLongPress: (() -> Unit)? = null,
+    onTap: (() -> Unit)? = null,
+    onDoubleTap: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val bitmapState = produceState<Bitmap?>(initialValue = null, key1 = photo.uri) {
         value = loadPhotoBitmap(context, photo, 4096)
@@ -3346,7 +3447,10 @@ private fun ZoomablePhotoPageImage(photo: PhotoItem, onLongPress: (() -> Unit)? 
                 }
             }
             .pointerInput(photo.uri) {
-                detectTapGestures(onLongPress = onLongPress?.let { callback -> { _: Offset -> callback() } }, onDoubleTap = {
+                detectTapGestures(
+                    onTap = onTap?.let { callback -> { _: Offset -> callback() } },
+                    onLongPress = onLongPress?.let { callback -> { _: Offset -> callback() } },
+                    onDoubleTap = {
                     if (onDoubleTap != null) onDoubleTap()
                     else {
                         scale = if (scale > 1.05f) 1f else 2f
