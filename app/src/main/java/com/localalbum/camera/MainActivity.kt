@@ -4730,10 +4730,16 @@ private fun VideoReviewScreen(
     var sliderPosition by remember { mutableStateOf(0f) }
     var isScrubbing by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
-    var keptFlashCount by remember { mutableStateOf(0) }
     var lastTapAt by remember { mutableStateOf(0L) }
     var pendingTapJob by remember { mutableStateOf<Job?>(null) }
-    val keepLocked = remember { mutableSetOf<String>() }
+    val viewerPrefs = remember(context) { context.getSharedPreferences(PHOTO_VIEWER_PREFS, Context.MODE_PRIVATE) }
+    var doubleTapKeeps by remember { mutableStateOf(viewerPrefs.getBoolean(KEY_DOUBLE_TAP_KEEPS, true)) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var showFloatingButtons by remember { mutableStateOf(viewerPrefs.getBoolean(KEY_SHOW_FLOATING_BUTTONS, true)) }
+    var floatingOnLeft by remember { mutableStateOf(viewerPrefs.getBoolean(KEY_FLOATING_ON_LEFT, false)) }
+    var keptUris by remember { mutableStateOf(setOf<String>()) }
+    var deletedUris by remember { mutableStateOf(setOf<String>()) }
+    val decisionStack = remember { mutableStateListOf<Pair<String, Boolean>>() }
     val swipeOffset = remember { Animatable(0f) }
     val swipeScope = rememberCoroutineScope()
     LaunchedEffect(currentUri, videos) {
@@ -4748,6 +4754,46 @@ private fun VideoReviewScreen(
     }
     val currentIndex = videos.indexOfFirst { it.uri == currentUri }
     val currentVideo = videos.getOrNull(currentIndex)
+
+    // 和照片浏览一致：决定先记在本地，退出时统一生效，随时能改
+    fun decideVideo(video: VideoItem, keep: Boolean) {
+        val key = video.uri.toString()
+        if (keep) {
+            deletedUris = deletedUris - key
+            keptUris = keptUris + key
+        } else {
+            keptUris = keptUris - key
+            deletedUris = deletedUris + key
+        }
+        decisionStack.removeAll { it.first == key }
+        decisionStack.add(key to keep)
+    }
+    fun toggleVideoDecision(video: VideoItem) {
+        val key = video.uri.toString()
+        val nextKeep = when {
+            key in keptUris -> false
+            key in deletedUris -> true
+            else -> doubleTapKeeps
+        }
+        decideVideo(video, nextKeep)
+    }
+    fun undoVideoDecision(): Boolean {
+        val last = decisionStack.removeLastOrNull() ?: return false
+        if (last.second) keptUris = keptUris - last.first else deletedUris = deletedUris - last.first
+        return true
+    }
+    fun closeAndApplyVideos() {
+        val kept = keptUris
+        val deleted = deletedUris
+        videos.forEach { video ->
+            val key = video.uri.toString()
+            when {
+                key in kept -> onKeep(video)
+                key in deleted -> onStageDelete(video, videos)
+            }
+        }
+        onBack()
+    }
     val playingIndexState = rememberUpdatedState(currentIndex)
     val targetPreloadStatusControl = remember(context) {
         object : TargetPreloadStatusControl<Int> {
@@ -4853,7 +4899,7 @@ private fun VideoReviewScreen(
         isPlaying = false
     }
     DisposableEffect(player, preloadManager) { onDispose { player.release(); preloadManager.release() } }
-    BackHandler(onBack = onBack)
+    BackHandler(onBack = { closeAndApplyVideos() })
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val viewportHeight = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -4959,7 +5005,7 @@ private fun VideoReviewScreen(
                                     released = !change.pressed
                                 }
                                 val swipeThreshold = contentHeight * 0.22f
-                                // 单击暂停/播放；双击取消单击并保留当前视频。
+                                // 单击暂停/播放；双击按当前模式保留/删除，然后跳下一个
                                 if (kotlin.math.abs(totalVertical) < viewConfiguration.touchSlop && kotlin.math.abs(totalHorizontal) < viewConfiguration.touchSlop) {
                                     val now = System.currentTimeMillis()
                                     if (now - lastTapAt < 300L) {
@@ -4967,10 +5013,10 @@ private fun VideoReviewScreen(
                                         pendingTapJob?.cancel()
                                         pendingTapJob = null
                                         val video = currentVideo
-                                        if (video != null && keepLocked.add(video.uri.toString())) {
-                                            keptFlashCount += 1
-                                            val nextVideo = videos.getOrNull(currentIndex + 1) ?: videos.getOrNull(currentIndex - 1)
-                                            if (nextVideo == null) onKeep(video) else swipeScope.launch { slideToVideo(nextVideo) { onKeep(video) } }
+                                        if (video != null) {
+                                            toggleVideoDecision(video)
+                                            val nextVideo = videos.getOrNull(currentIndex + 1)
+                                            if (nextVideo != null) swipeScope.launch { slideToVideo(nextVideo) { } }
                                         }
                                     } else {
                                         lastTapAt = now
@@ -4992,6 +5038,11 @@ private fun VideoReviewScreen(
                                 }
                                 if (nextIndex in videos.indices) {
                                     val targetVideo = videos[nextIndex]
+                                    val leaving = currentVideo
+                                    if (leaving != null) {
+                                        val key = leaving.uri.toString()
+                                        if (key !in keptUris && key !in deletedUris) decideVideo(leaving, keep = !doubleTapKeeps)
+                                    }
                                     val finalOffset = if (totalVertical < 0f) -contentHeight else contentHeight
                                     swipeJob?.cancel()
                                     swipeScope.launch {
@@ -5019,75 +5070,110 @@ private fun VideoReviewScreen(
             }
             Column(Modifier.fillMaxSize().padding(WindowInsets.safeDrawing.asPaddingValues()).zIndex(3f)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
+                    IconButton(onClick = { closeAndApplyVideos() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
                     Column(Modifier.weight(1f)) {
                         Text("整理视频", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text("${currentIndex + 1} / ${videos.size}", color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.labelSmall)
-                        Text("上下滑动切换视频", color = Color.White.copy(alpha = .62f), style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            if (doubleTapKeeps) "双击保留·跳下一个 · 上下滑删除" else "双击删除·跳下一个 · 上下滑保留",
+                            color = Color.White.copy(alpha = .62f),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
                     }
-                    IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Color.White else Color.White.copy(alpha = .35f)) }
-                    IconButton(onClick = onTrash) {
+                    IconButton(onClick = { settingsOpen = true }) {
+                        Icon(Icons.Filled.Settings, "浏览设置", tint = Color.White)
+                    }
+                    IconButton(
+                        onClick = { if (!undoVideoDecision()) onUndo() },
+                        enabled = decisionStack.isNotEmpty() || canUndo,
+                    ) {
+                        Icon(
+                            Icons.Filled.Undo,
+                            "撤回上一步",
+                            tint = if (decisionStack.isNotEmpty() || canUndo) Color.White else Color.White.copy(alpha = .35f),
+                        )
+                    }
+                    IconButton(onClick = { closeAndApplyVideos(); onTrash() }) {
                         Box {
                             Icon(Icons.Filled.DeleteOutline, "视频删除暂存区", tint = Color.White)
-                            if (stagedCount > 0) CountBadge(stagedCount, Modifier.align(Alignment.TopEnd))
+                            if (stagedCount + deletedUris.size > 0) CountBadge(stagedCount + deletedUris.size, Modifier.align(Alignment.TopEnd))
+                        }
+                    }
+                }
+                // 当前视频的决策状态：❤️ 保留 / ✗ 已删
+                currentVideo?.let { video ->
+                    val key = video.uri.toString()
+                    val keptNow = key in keptUris
+                    val deletedNow = key in deletedUris
+                    if (keptNow || deletedNow) {
+                        Row(
+                            Modifier
+                                .padding(start = 16.dp, top = 4.dp)
+                                .background(Color.Black.copy(alpha = .5f), RoundedCornerShape(50))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                if (keptNow) Icons.Filled.Favorite else Icons.Filled.Close,
+                                contentDescription = null,
+                                tint = if (keptNow) Color(0xFFFF5A7A) else Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                if (keptNow) "已保留" else "已删除",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
                         }
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                // 右侧竖排操作键：播放 / 保留(✓) / 删除(✗)
-                Column(
-                    Modifier
-                        .align(Alignment.End)
-                        .padding(end = 10.dp)
-                        .zIndex(5f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
+                // 悬浮操作键：播放 / 保留(✓) / 删除(✗)，默认显示，可在设置里隐藏 / 换边
+                if (showFloatingButtons) {
+                    Column(
                         Modifier
-                            .size(48.dp)
-                            .background(Color.White.copy(alpha = .12f), CircleShape)
-                            .clickable { togglePlayback() },
-                        contentAlignment = Alignment.Center,
+                            .align(if (floatingOnLeft) Alignment.Start else Alignment.End)
+                            .padding(start = if (floatingOnLeft) 10.dp else 0.dp, end = if (floatingOnLeft) 0.dp else 10.dp)
+                            .zIndex(5f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (isPlaying) "暂停视频" else "播放视频", tint = Color.White, modifier = Modifier.size(24.dp))
-                    }
-                    Box(
-                        Modifier
-                            .size(48.dp)
-                            .background(Color.White, CircleShape)
-                            .clickable {
-                                val video = currentVideo ?: return@clickable
-                                if (keepLocked.add(video.uri.toString())) {
-                                    keptFlashCount += 1
-                                    val nextVideo = videos.getOrNull(currentIndex + 1) ?: videos.getOrNull(currentIndex - 1)
-                                    if (nextVideo == null) onKeep(video)
-                                    else swipeScope.launch { slideToVideo(nextVideo) { onKeep(video) } }
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.Check, contentDescription = "保留", tint = Ink, modifier = Modifier.size(28.dp))
-                    }
-                    Box(
-                        Modifier
-                            .size(48.dp)
-                            .background(Color(0xFF343434), CircleShape)
-                            .clickable {
-                                val video = currentVideo ?: return@clickable
-                                val nextVideo = videos.getOrNull(currentIndex + 1) ?: videos.getOrNull(currentIndex - 1)
-                                if (nextVideo == null) onStageDelete(video, videos)
-                                else swipeScope.launch { slideToVideo(nextVideo) { onStageDelete(video, videos) } }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = "暂存删除", tint = Color.White, modifier = Modifier.size(26.dp))
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .background(Color.White.copy(alpha = .12f), CircleShape)
+                                .clickable { togglePlayback() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (isPlaying) "暂停视频" else "播放视频", tint = Color.White, modifier = Modifier.size(24.dp))
+                        }
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .background(Color.White, CircleShape)
+                                .clickable {
+                                    val video = currentVideo ?: return@clickable
+                                    decideVideo(video, keep = true)
+                                    val nextVideo = videos.getOrNull(currentIndex + 1)
+                                    if (nextVideo != null) swipeScope.launch { slideToVideo(nextVideo) { } }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Check, contentDescription = "保留", tint = Ink, modifier = Modifier.size(28.dp))
+                        }
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .background(Color(0xFF343434), CircleShape)
+                                .clickable { currentVideo?.let { video -> decideVideo(video, keep = false) } },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "暂存删除", tint = Color.White, modifier = Modifier.size(26.dp))
+                        }
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                if (keptFlashCount > 0) {
-                    KeepLikeOverlay(trigger = keptFlashCount, modifier = Modifier.fillMaxSize().zIndex(6f))
-                }
                 Surface(color = Color(0xFF111111).copy(alpha = .92f), modifier = Modifier.fillMaxWidth()) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -5098,10 +5184,16 @@ private fun VideoReviewScreen(
                                 onClick = {
                                     currentVideo?.let { video ->
                                         when (onMove(video, target)) {
-                                            VideoMoveResult.MOVED -> currentUri = videos.getOrNull(currentIndex + 1)?.uri
-                                                ?: videos.getOrNull(currentIndex - 1)?.uri
-                                            VideoMoveResult.NEEDS_CONFIRMATION -> Unit
-                                            VideoMoveResult.FAILED -> Toast.makeText(context, "视频移动失败，原视频已保留", Toast.LENGTH_SHORT).show()
+                                            VideoMoveResult.MOVED -> {
+                                                val movedKey = video.uri.toString()
+                                                keptUris = keptUris - movedKey
+                                                deletedUris = deletedUris - movedKey
+                                                decisionStack.removeAll { it.first == movedKey }
+                                                currentUri = videos.getOrNull(currentIndex + 1)?.uri
+                                                    ?: videos.getOrNull(currentIndex - 1)?.uri
+                                            }
+                                            VideoMoveResult.NEEDS_CONFIRMATION -> Toast.makeText(context, "要移到「${target.name}」，系统会问是否允许修改这个视频", Toast.LENGTH_SHORT).show()
+                                            VideoMoveResult.FAILED -> Toast.makeText(context, "没有权限修改视频，无法移到「${target.name}」", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 },
@@ -5131,6 +5223,42 @@ private fun VideoReviewScreen(
                         Text(formatDuration(playbackDuration), color = Color.White, style = MaterialTheme.typography.labelSmall)
                     }
                 }
+            }
+            if (settingsOpen) {
+                AlertDialog(
+                    onDismissRequest = { settingsOpen = false },
+                    title = { Text("视频浏览设置") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("双击视频时", style = MaterialTheme.typography.labelLarge, color = Muted)
+                            ViewerSettingRow("保留（上下滑 = 删除）", doubleTapKeeps) {
+                                doubleTapKeeps = true
+                                viewerPrefs.edit().putBoolean(KEY_DOUBLE_TAP_KEEPS, true).apply()
+                            }
+                            ViewerSettingRow("删除（上下滑 = 保留）", !doubleTapKeeps) {
+                                doubleTapKeeps = false
+                                viewerPrefs.edit().putBoolean(KEY_DOUBLE_TAP_KEEPS, false).apply()
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text("悬浮按钮", style = MaterialTheme.typography.labelLarge, color = Muted)
+                            ViewerSettingRow(if (showFloatingButtons) "显示" else "隐藏", showFloatingButtons) {
+                                showFloatingButtons = !showFloatingButtons
+                                viewerPrefs.edit().putBoolean(KEY_SHOW_FLOATING_BUTTONS, showFloatingButtons).apply()
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ViewerSettingRow("显示在左侧", floatingOnLeft, Modifier.weight(1f)) {
+                                    floatingOnLeft = true
+                                    viewerPrefs.edit().putBoolean(KEY_FLOATING_ON_LEFT, true).apply()
+                                }
+                                ViewerSettingRow("显示在右侧", !floatingOnLeft, Modifier.weight(1f)) {
+                                    floatingOnLeft = false
+                                    viewerPrefs.edit().putBoolean(KEY_FLOATING_ON_LEFT, false).apply()
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("完成") } },
+                )
             }
             heldSpeed?.let { speed ->
                 Box(Modifier.fillMaxSize().zIndex(5f)) {
