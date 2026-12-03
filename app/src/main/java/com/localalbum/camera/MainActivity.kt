@@ -1182,7 +1182,7 @@ private fun AlbumCameraApp() {
             onRestoreViewerHandled = { restorePhotoGroupUris = null; restorePhotoViewerUri = null; restorePhotoPreviewOpen = false },
             onSeen = ::markPhotosReviewed,
             onTrash = { group ->
-                restorePhotoGroupUris = group.map { it.uri.toString() }
+                restorePhotoGroupUris = group.map { it.uri.toString() }.takeIf { it.isNotEmpty() }
                 trashCategory = null
                 trashReturnScreen = AppScreen.ORGANIZE
                 screen = AppScreen.TRASH
@@ -1283,6 +1283,17 @@ private fun AlbumCameraApp() {
                     }
                 }
             },
+            onNextGroup = if (trashReturnScreen == AppScreen.ORGANIZE) {
+                {
+                    organizeSessionGroupUris = null
+                    organizeGameSessionGroupUris = null
+                    restorePhotoGroupUris = null
+                    restorePhotoViewerUri = null
+                    restorePhotoPreviewOpen = false
+                    trashCategory = null
+                    screen = AppScreen.ORGANIZE
+                }
+            } else null,
         )
         AppScreen.IMPORT -> ImportFoldersScreen(
             folders = importFolders,
@@ -1441,6 +1452,14 @@ private fun AlbumCameraApp() {
                     if (removed.size < deleted.size) Toast.makeText(context, "部分视频删除失败，仍保留在暂存区", Toast.LENGTH_LONG).show()
                 }
             },
+            onNextGroup = if (trashReturnScreen == AppScreen.VIDEOS) {
+                {
+                    videoSessionGroupUris = null
+                    restoreVideoGroupUris = null
+                    restoreVideoViewerUri = null
+                    screen = AppScreen.VIDEOS
+                }
+            } else null,
         )
     }
         }
@@ -2663,6 +2682,7 @@ private fun CategoryPhotosScreen(
             stagedCount = stagedPhotos.size,
             canUndo = canUndo,
             onUndo = onUndo,
+            showDonePage = false,
         )
     }
     previewIndex?.let { index ->
@@ -2851,6 +2871,63 @@ private fun ViewerSettingRow(label: String, selected: Boolean, modifier: Modifie
 }
 
 @Composable
+private fun GroupDonePanel(
+    keptCount: Int,
+    deletedCount: Int,
+    stagedCount: Int,
+    nextEnabled: Boolean,
+    onNextGroup: () -> Unit,
+    onViewTrash: () -> Unit,
+    onExitOverview: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 40.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            Modifier.size(64.dp).background(Color(0xFF36A895), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))
+        }
+        Text(
+            "本组已整理完",
+            color = Color.White,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 16.dp),
+        )
+        Text(
+            "保留 $keptCount · 删除 $deletedCount" + if (stagedCount > 0) " · 暂存区 $stagedCount" else "",
+            color = Color.White.copy(alpha = .72f),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        Column(
+            Modifier.fillMaxWidth().padding(top = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Button(
+                onClick = onNextGroup,
+                enabled = nextEnabled,
+                modifier = Modifier.fillMaxWidth(0.78f).height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFA25B), contentColor = Ink),
+            ) { Text("下一组", fontWeight = FontWeight.SemiBold) }
+            Button(
+                onClick = onViewTrash,
+                modifier = Modifier.fillMaxWidth(0.78f).height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = .14f), contentColor = Color.White),
+            ) { Text(if (stagedCount > 0) "查看暂存区（$stagedCount）" else "查看暂存区") }
+            TextButton(onClick = onExitOverview) { Text("退出到总览", color = Color.White.copy(alpha = .82f)) }
+        }
+    }
+}
+
+@Composable
 @OptIn(ExperimentalFoundationApi::class)
 private fun PhotoViewerScreen(
     photos: List<PhotoItem>,
@@ -2866,12 +2943,15 @@ private fun PhotoViewerScreen(
     canUndo: Boolean,
     onUndo: () -> Unit,
     autoPlayEnabled: Boolean = false,
+    onNextGroup: () -> Unit = {},
+    onExitOverview: () -> Unit = {},
+    showDonePage: Boolean = true,
 ) {
     val startItems = remember { photos }
     var items by remember { mutableStateOf(startItems) }
     if (items.isEmpty()) { onClose(); return }
     val context = LocalContext.current
-    val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, startItems.lastIndex), pageCount = { items.size })
+    val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, startItems.lastIndex), pageCount = { items.size + (if (showDonePage) 1 else 0) })
     val scope = rememberCoroutineScope()
     var autoPlaying by remember { mutableStateOf(false) }
     var autoDeleteDelayMillis by remember { mutableStateOf(1500L) }
@@ -2909,7 +2989,8 @@ private fun PhotoViewerScreen(
                 .onFailure { Toast.makeText(context, "照片移动失败，仍保留在原位置", Toast.LENGTH_SHORT).show() }
         }
     }
-    val currentPhoto = items.getOrNull(pagerState.currentPage.coerceIn(0, items.lastIndex))
+    val currentPhoto = if (pagerState.currentPage < items.size) items[pagerState.currentPage] else null
+    val onDonePage = showDonePage && pagerState.currentPage >= items.size
 
     // 决定先只记在本地，退出浏览时统一生效，所以随时能改回来
     fun decidePhoto(photo: PhotoItem, keep: Boolean) {
@@ -2940,11 +3021,15 @@ private fun PhotoViewerScreen(
     }
     fun goNextPage() {
         val page = pagerState.currentPage
-        if (page >= items.lastIndex) return
+        val lastPage = items.size + (if (showDonePage) 1 else 0) - 1
+        if (page >= lastPage) return
         ignoreNextSettle = true
         scope.launch { pagerState.animateScrollToPage(page + 1) }
     }
-    fun closeAndApply() {
+    var appliedDecision by remember { mutableStateOf(false) }
+    fun applyDecisions() {
+        if (appliedDecision) return
+        appliedDecision = true
         val kept = keptUris
         val deleted = deletedUris
         items.forEach { photo ->
@@ -2954,7 +3039,15 @@ private fun PhotoViewerScreen(
                 key in deleted -> onStageDelete(photo, false)
             }
         }
+    }
+    fun closeAndApply() {
+        applyDecisions()
         onClose()
+    }
+    fun finishGroup(action: () -> Unit) {
+        applyDecisions()
+        onClose()
+        action()
     }
 
     LaunchedEffect(currentPhoto?.uri) { expandedImage = false }
@@ -2964,10 +3057,17 @@ private fun PhotoViewerScreen(
             val photo = currentPhoto ?: return@LaunchedEffect
             val key = photo.uri.toString()
             if (key !in keptUris && key !in deletedUris) decidePhoto(photo, keep = false)
-            if (pagerState.currentPage < items.lastIndex) goNextPage() else autoPlaying = false
+            if (pagerState.currentPage < items.size) goNextPage() else autoPlaying = false
         }
     }
-    BackHandler(onBack = { closeAndApply() })
+    BackHandler(onBack = {
+        if (pagerState.currentPage >= items.size && items.isNotEmpty()) {
+            ignoreNextSettle = true
+            scope.launch { pagerState.animateScrollToPage(items.lastIndex) }
+        } else {
+            closeAndApply()
+        }
+    })
     // 上下滑只做一件事：按当前模式给刚离开的那张下决定，然后画面已经是下一张
     var lastSettledPage by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(pagerState.settledPage) {
@@ -2989,15 +3089,27 @@ private fun PhotoViewerScreen(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
-            key = { page -> items[page].uri },
+            key = { page -> if (page < items.size) "photo-${items[page].uri}" else "group-done" },
         ) { page ->
-            val pagePhoto = items[page]
-            ZoomablePhotoPageImage(
-                pagePhoto,
-                onLongPress = { expandedImage = !expandedImage },
-                onTap = { if (autoPlaying) autoPlaying = false },
-                onDoubleTap = { toggleDecision(pagePhoto); goNextPage() },
-            )
+            if (page >= items.size) {
+                GroupDonePanel(
+                    keptCount = keptUris.size,
+                    deletedCount = deletedUris.size,
+                    stagedCount = stagedCount,
+                    nextEnabled = true,
+                    onNextGroup = { finishGroup(onNextGroup) },
+                    onViewTrash = { finishGroup(onOpenTrash) },
+                    onExitOverview = { finishGroup(onExitOverview) },
+                )
+            } else {
+                val pagePhoto = items[page]
+                ZoomablePhotoPageImage(
+                    pagePhoto,
+                    onLongPress = { expandedImage = !expandedImage },
+                    onTap = { if (autoPlaying) autoPlaying = false },
+                    onDoubleTap = { toggleDecision(pagePhoto); goNextPage() },
+                )
+            }
         }
         if (!expandedImage) {
             Row(
@@ -3011,9 +3123,9 @@ private fun PhotoViewerScreen(
             ) {
                 IconButton(onClick = { closeAndApply() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
                 Column(Modifier.weight(1f)) {
-                    Text("${pagerState.currentPage + 1} / ${items.size}", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(if (onDonePage) "整理完成" else "${pagerState.currentPage + 1} / ${items.size}", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (doubleTapKeeps) "双击保留·跳下一张 · 上下滑删除" else "双击删除·跳下一张 · 上下滑保留",
+                        if (onDonePage) "本组照片已全部处理" else if (doubleTapKeeps) "双击保留·跳下一张 · 上下滑删除" else "双击删除·跳下一张 · 上下滑保留",
                         color = Color.White.copy(alpha = .72f),
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
@@ -3073,7 +3185,7 @@ private fun PhotoViewerScreen(
                 }
             }
             // 悬浮按钮：默认显示，可在设置里隐藏 / 换边
-            if (showFloatingButtons && !expandedImage) {
+            if (showFloatingButtons && !expandedImage && !onDonePage) {
                 Column(
                     Modifier
                         .align(if (floatingOnLeft) Alignment.CenterStart else Alignment.CenterEnd)
@@ -3116,7 +3228,12 @@ private fun PhotoViewerScreen(
                         Modifier
                             .size(46.dp)
                             .background(Color.Black.copy(alpha = .45f), CircleShape)
-                            .clickable { currentPhoto?.let { photo -> decidePhoto(photo, keep = false) } },
+                            .clickable {
+                                currentPhoto?.let { photo ->
+                                    decidePhoto(photo, keep = false)
+                                    goNextPage()
+                                }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(Icons.Filled.Close, contentDescription = "删除", tint = Color.White, modifier = Modifier.size(26.dp))
@@ -3124,7 +3241,7 @@ private fun PhotoViewerScreen(
                 }
             }
             // 底部悬浮：名称 / 日期 / 分类
-            Column(
+            if (!onDonePage) Column(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -3818,6 +3935,27 @@ private fun OrganizePhotosScreen(
             }
         }
     }
+    val goNextGroup: () -> Unit = {
+        if (weeklyMode) {
+            val remaining = sourcePhotos.filterNot { it.uri in processedUris }
+            if (remaining.isEmpty()) onWeeklyComplete()
+            else {
+                batchPhotos = remaining
+                visiblePhotos = remaining
+                selected = emptySet()
+                onGroupPresented(remaining.size)
+            }
+        } else {
+            val nextBatch = sourcePhotos.filterNot { it.uri in processedUris }.shuffled().take(count)
+            if (nextBatch.isEmpty()) onBack()
+            else {
+                batchPhotos = nextBatch
+                visiblePhotos = nextBatch
+                selected = emptySet()
+                onGroupPresented(nextBatch.size)
+            }
+        }
+    }
     viewerIndex?.let { index ->
         PhotoViewerScreen(
             photos = visiblePhotos,
@@ -3825,39 +3963,25 @@ private fun OrganizePhotosScreen(
             categories = categories,
             onClose = { viewerIndex = null },
             onOpenTrash = { viewerIndex = null; onTrash(visiblePhotos) },
+            onNextGroup = goNextGroup,
+            onExitOverview = onBack,
             onStageDelete = { photo, previewWasOpen ->
                 val group = visiblePhotos
-                val wasLast = visiblePhotos.size <= 1
                 processedUris = processedUris + photo.uri
                 onStageDelete(listOf(photo), photo.uri, previewWasOpen, group)
                 visiblePhotos = visiblePhotos.filterNot { it.uri == photo.uri }
-                if (wasLast) {
-                    viewerIndex = null
-                    if (weeklyMode) onWeeklyComplete() else onTrash(group)
-                }
             },
             onKeep = { photo ->
-                val group = visiblePhotos
-                val wasLast = visiblePhotos.size <= 1
                 processedUris = processedUris + photo.uri
                 onKeepPhoto(photo, visiblePhotos, viewerIndex != null)
                 visiblePhotos = visiblePhotos.filterNot { it.uri == photo.uri }
-                if (wasLast) {
-                    viewerIndex = null
-                    if (weeklyMode) onWeeklyComplete() else onTrash(group)
-                }
             },
             onSeen = {},
             onMove = { photo, target ->
-                val group = visiblePhotos
-                val wasLast = visiblePhotos.size <= 1
                 if (movePhoto(context, photo, target)) {
                     processedUris = processedUris + photo.uri
                     visiblePhotos = visiblePhotos.filterNot { it.uri == photo.uri }
                     onSeen(listOf(photo))
-                    if (wasLast) {
-                        if (weeklyMode) onWeeklyComplete() else if (trashCount > 0) onTrash(group)
-                    }
                 }
             },
             stagedCount = trashCount,
@@ -4228,30 +4352,17 @@ BackHandler(onBack = onBack)
             categories = categories,
             onClose = { previewIndex = null },
             onOpenTrash = { previewIndex = null; onTrash(batch) },
+            onNextGroup = { previewIndex = null; batch = remaining.shuffled().take(roundSize) },
+            onExitOverview = onBack,
             onStageDelete = { photo, previewWasOpen ->
-                val group = batch
-                val wasLast = batch.size <= 1
                 stage(listOf(photo), photo.uri, previewWasOpen = previewWasOpen)
-                if (wasLast) {
-                    previewIndex = null
-                    onTrash(group)
-                }
             },
-            onKeep = {
-                val group = batch
-                val wasLast = batch.size <= 1
-                keep(it, previewWasOpen = true)
-                if (wasLast) {
-                    previewIndex = null
-                    onTrash(group)
-                }
+            onKeep = { photo ->
+                keep(photo, previewWasOpen = true)
             },
             onSeen = { photo -> onSeen(listOf(photo)) },
             onMove = { photo, target ->
-                val group = batch
-                val wasLast = batch.size <= 1
                 move(photo, target)
-                if (wasLast && stagedCount > 0) onTrash(group)
             },
             stagedCount = stagedCount,
             canUndo = canUndo,
@@ -4357,10 +4468,12 @@ private fun TrashScreen(
     onBack: () -> Unit,
     onRestore: (List<PhotoItem>) -> Unit,
     onDelete: (List<PhotoItem>) -> Unit,
+    onNextGroup: (() -> Unit)? = null,
 ) {
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var handledInSession by remember { mutableStateOf(false) }
     BackHandler(onBack = onBack)
     Scaffold(containerColor = Paper, topBar = {
         Row(Modifier.fillMaxWidth().padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -4370,11 +4483,29 @@ private fun TrashScreen(
         }
     }, bottomBar = {
         if (photos.isNotEmpty()) Row(Modifier.fillMaxWidth().background(Color.White).padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 22.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            TextButton(onClick = { onRestore(if (selected.isEmpty()) photos else photos.filter { it.uri in selected }); selected = emptySet() }) { Icon(Icons.Filled.Undo, null); Text("  恢复") }
+            TextButton(onClick = { onRestore(if (selected.isEmpty()) photos else photos.filter { it.uri in selected }); selected = emptySet(); handledInSession = true }) { Icon(Icons.Filled.Undo, null); Text("  恢复") }
             TextButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, null); Text("  删除") }
         }
     }) { p ->
-        if (photos.isEmpty()) Box(Modifier.fillMaxSize().padding(p), contentAlignment = Alignment.Center) { Text(if (categoryName == null) "暂存区为空" else "这个分类的暂存区为空", color = Muted) }
+        if (photos.isEmpty() && onNextGroup != null && handledInSession) {
+            Column(
+                Modifier.fillMaxSize().padding(p).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(Modifier.size(60.dp).background(Mint, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = Moss, modifier = Modifier.size(32.dp))
+                }
+                Text("暂存区已处理完", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp))
+                Text("可以接着整理下一组了", color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                NextGroupButton(
+                    label = "下一组",
+                    onClick = { handledInSession = false; onNextGroup() },
+                    modifier = Modifier.fillMaxWidth(0.62f).padding(top = 18.dp),
+                )
+                TextButton(onClick = onBack, modifier = Modifier.padding(top = 2.dp)) { Text("先不整理", color = Muted) }
+            }
+        } else if (photos.isEmpty()) Box(Modifier.fillMaxSize().padding(p), contentAlignment = Alignment.Center) { Text(if (categoryName == null) "暂存区为空" else "这个分类的暂存区为空", color = Muted) }
         else LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize().padding(p), contentPadding = PaddingValues(4.dp)) {
             items(photos, key = { it.uri.toString() }) { photo ->
                 PhotoThumb(
@@ -4390,7 +4521,7 @@ private fun TrashScreen(
     previewIndex?.let { index ->
         PhotoPreviewScreen(photos = photos, initialIndex = index, onClose = { previewIndex = null })
     }
-    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("确认永久删除？") }, text = { Text(if (selected.isEmpty()) "将删除暂存区内的全部照片。" else "将删除已选择的 ${selected.size} 张照片。") }, confirmButton = { TextButton(onClick = { onDelete(if (selected.isEmpty()) photos else photos.filter { it.uri in selected }); selected = emptySet(); confirmDelete = false }) { Text("确认删除") } }, dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } })
+    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("确认永久删除？") }, text = { Text(if (selected.isEmpty()) "将删除暂存区内的全部照片。" else "将删除已选择的 ${selected.size} 张照片。") }, confirmButton = { TextButton(onClick = { onDelete(if (selected.isEmpty()) photos else photos.filter { it.uri in selected }); selected = emptySet(); confirmDelete = false; handledInSession = true }) { Text("确认删除") } }, dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } })
 }
 
 @Composable
@@ -4585,6 +4716,8 @@ private fun VideoOrganizerScreen(
                 }
                 result
             },
+            onNextGroup = { advanceVideoGroup() },
+            onExitOverview = onBack,
         )
         return
     }
@@ -4721,9 +4854,12 @@ private fun VideoReviewScreen(
     onStageDelete: (VideoItem, List<VideoItem>) -> Unit,
     onKeep: (VideoItem) -> Unit,
     onMove: (VideoItem, Category) -> VideoMoveResult,
+    onNextGroup: () -> Unit = {},
+    onExitOverview: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var currentUri by remember(initialUri) { mutableStateOf(initialUri ?: videos.firstOrNull()?.uri) }
+    var showDone by remember { mutableStateOf(false) }
     var heldSpeed by remember { mutableStateOf<Int?>(null) }
     var playbackPosition by remember { mutableStateOf(0L) }
     var playbackDuration by remember { mutableStateOf(0L) }
@@ -4899,7 +5035,7 @@ private fun VideoReviewScreen(
         isPlaying = false
     }
     DisposableEffect(player, preloadManager) { onDispose { player.release(); preloadManager.release() } }
-    BackHandler(onBack = { closeAndApplyVideos() })
+    BackHandler(onBack = { if (showDone) showDone = false else closeAndApplyVideos() })
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val viewportHeight = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -4916,6 +5052,10 @@ private fun VideoReviewScreen(
             currentUri = target.uri
             afterSlide()
             swipeOffset.snapTo(0f)
+        }
+        fun advanceOrDone() {
+            val nextVideo = videos.getOrNull(currentIndex + 1)
+            if (nextVideo != null) swipeScope.launch { slideToVideo(nextVideo) { } } else showDone = true
         }
         if (swipeOffset.value != 0f && swipeTargetIndex in videos.indices) {
             val targetVideo = videos[swipeTargetIndex]
@@ -5015,8 +5155,7 @@ private fun VideoReviewScreen(
                                         val video = currentVideo
                                         if (video != null) {
                                             toggleVideoDecision(video)
-                                            val nextVideo = videos.getOrNull(currentIndex + 1)
-                                            if (nextVideo != null) swipeScope.launch { slideToVideo(nextVideo) { } }
+                                            advanceOrDone()
                                         }
                                     } else {
                                         lastTapAt = now
@@ -5050,6 +5189,16 @@ private fun VideoReviewScreen(
                                         currentUri = targetVideo.uri
                                         swipeOffset.snapTo(0f)
                                     }
+                                } else if (totalVertical < -swipeThreshold) {
+                                    // 已经是最后一个，再往前滑 → 本组整理完
+                                    val leaving = currentVideo
+                                    if (leaving != null) {
+                                        val key = leaving.uri.toString()
+                                        if (key !in keptUris && key !in deletedUris) decideVideo(leaving, keep = !doubleTapKeeps)
+                                    }
+                                    swipeJob?.cancel()
+                                    swipeScope.launch { swipeOffset.animateTo(0f, tween(180)) }
+                                    showDone = true
                                 } else if (kotlin.math.abs(totalVertical) > viewConfiguration.touchSlop) {
                                     swipeJob?.cancel()
                                     swipeScope.launch { swipeOffset.animateTo(0f, tween(180)) }
@@ -5155,8 +5304,7 @@ private fun VideoReviewScreen(
                                 .clickable {
                                     val video = currentVideo ?: return@clickable
                                     decideVideo(video, keep = true)
-                                    val nextVideo = videos.getOrNull(currentIndex + 1)
-                                    if (nextVideo != null) swipeScope.launch { slideToVideo(nextVideo) { } }
+                                    advanceOrDone()
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -5166,7 +5314,12 @@ private fun VideoReviewScreen(
                             Modifier
                                 .size(48.dp)
                                 .background(Color(0xFF343434), CircleShape)
-                                .clickable { currentVideo?.let { video -> decideVideo(video, keep = false) } },
+                                .clickable {
+                                    currentVideo?.let { video ->
+                                        decideVideo(video, keep = false)
+                                        advanceOrDone()
+                                    }
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Filled.Close, contentDescription = "暂存删除", tint = Color.White, modifier = Modifier.size(26.dp))
@@ -5295,6 +5448,19 @@ private fun VideoReviewScreen(
                 }
             }
         }
+        if (showDone) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .94f)).zIndex(10f)) {
+                GroupDonePanel(
+                    keptCount = keptUris.size,
+                    deletedCount = deletedUris.size,
+                    stagedCount = stagedCount,
+                    nextEnabled = true,
+                    onNextGroup = { closeAndApplyVideos(); onNextGroup() },
+                    onViewTrash = { closeAndApplyVideos(); onTrash() },
+                    onExitOverview = { closeAndApplyVideos(); onExitOverview() },
+                )
+            }
+        }
     }
 }
 
@@ -5304,8 +5470,10 @@ private fun VideoTrashScreen(
     onBack: () -> Unit,
     onRestore: (List<VideoItem>) -> Unit,
     onDelete: (List<VideoItem>) -> Unit,
+    onNextGroup: (() -> Unit)? = null,
 ) {
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+    var handledInSession by remember { mutableStateOf(false) }
     BackHandler(onBack = onBack)
     Scaffold(containerColor = Paper, topBar = {
         Row(Modifier.fillMaxWidth().padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -5315,11 +5483,29 @@ private fun VideoTrashScreen(
         }
     }, bottomBar = {
         if (videos.isNotEmpty()) Row(Modifier.fillMaxWidth().background(Color.White).padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 22.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            TextButton(onClick = { onRestore(if (selected.isEmpty()) videos else videos.filter { it.uri in selected }); selected = emptySet() }) { Icon(Icons.Filled.Undo, null); Text("  恢复") }
-            TextButton(onClick = { onDelete(if (selected.isEmpty()) videos else videos.filter { it.uri in selected }); selected = emptySet() }) { Icon(Icons.Filled.Delete, null); Text("  删除") }
+            TextButton(onClick = { onRestore(if (selected.isEmpty()) videos else videos.filter { it.uri in selected }); selected = emptySet(); handledInSession = true }) { Icon(Icons.Filled.Undo, null); Text("  恢复") }
+            TextButton(onClick = { onDelete(if (selected.isEmpty()) videos else videos.filter { it.uri in selected }); selected = emptySet(); handledInSession = true }) { Icon(Icons.Filled.Delete, null); Text("  删除") }
         }
     }) { padding ->
-        if (videos.isEmpty()) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { Text("视频暂存区为空", color = Muted) }
+        if (videos.isEmpty() && onNextGroup != null && handledInSession) {
+            Column(
+                Modifier.fillMaxSize().padding(padding).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(Modifier.size(60.dp).background(Mint, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = Moss, modifier = Modifier.size(32.dp))
+                }
+                Text("暂存区已处理完", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp))
+                Text("可以接着整理下一组了", color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                NextGroupButton(
+                    label = "下一组",
+                    onClick = { handledInSession = false; onNextGroup() },
+                    modifier = Modifier.fillMaxWidth(0.62f).padding(top = 18.dp),
+                )
+                TextButton(onClick = onBack, modifier = Modifier.padding(top = 2.dp)) { Text("先不整理", color = Muted) }
+            }
+        } else if (videos.isEmpty()) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { Text("视频暂存区为空", color = Muted) }
         else LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(videos, key = { it.uri.toString() }) { video ->
                 Surface(onClick = { selected = if (video.uri in selected) selected - video.uri else selected + video.uri }, color = if (video.uri in selected) Mint else Color.White, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
