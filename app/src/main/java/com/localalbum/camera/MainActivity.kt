@@ -143,6 +143,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateListOf
@@ -2880,49 +2881,54 @@ private fun GroupDonePanel(
     onViewTrash: () -> Unit,
     onExitOverview: () -> Unit,
 ) {
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    Box(
+        Modifier.fillMaxSize().background(Paper),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.size(64.dp).background(Color(0xFF36A895), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))
-        }
-        Text(
-            "本组已整理完",
-            color = Color.White,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 16.dp),
-        )
-        Text(
-            "保留 $keptCount · 删除 $deletedCount" + if (stagedCount > 0) " · 暂存区 $stagedCount" else "",
-            color = Color.White.copy(alpha = .72f),
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(top = 6.dp),
-        )
         Column(
-            Modifier.fillMaxWidth().padding(top = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 40.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Button(
+            Box(
+                Modifier.size(64.dp).background(Mint, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Check, contentDescription = null, tint = Moss, modifier = Modifier.size(34.dp))
+            }
+            Text(
+                "本组已整理完",
+                color = Ink,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 16.dp),
+            )
+            Text(
+                "保留 $keptCount · 删除 $deletedCount" + if (stagedCount > 0) " · 暂存区 $stagedCount" else "",
+                color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            NextGroupButton(
+                label = "下一组",
                 onClick = onNextGroup,
                 enabled = nextEnabled,
-                modifier = Modifier.fillMaxWidth(0.78f).height(46.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFA25B), contentColor = Ink),
-            ) { Text("下一组", fontWeight = FontWeight.SemiBold) }
-            Button(
+                modifier = Modifier.fillMaxWidth(0.8f).padding(top = 24.dp),
+            )
+            Surface(
                 onClick = onViewTrash,
-                modifier = Modifier.fillMaxWidth(0.78f).height(46.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = .14f), contentColor = Color.White),
-            ) { Text(if (stagedCount > 0) "查看暂存区（$stagedCount）" else "查看暂存区") }
-            TextButton(onClick = onExitOverview) { Text("退出到总览", color = Color.White.copy(alpha = .82f)) }
+                shape = RoundedCornerShape(15.dp),
+                color = Color.White,
+                modifier = Modifier.fillMaxWidth(0.8f).padding(top = 10.dp).height(46.dp).border(1.dp, Mint, RoundedCornerShape(15.dp)),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        if (stagedCount > 0) "查看暂存区（$stagedCount）" else "查看暂存区",
+                        color = Ink,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            TextButton(onClick = onExitOverview, modifier = Modifier.padding(top = 4.dp)) { Text("退出到总览", color = Moss) }
         }
     }
 }
@@ -2943,7 +2949,7 @@ private fun PhotoViewerScreen(
     canUndo: Boolean,
     onUndo: () -> Unit,
     autoPlayEnabled: Boolean = false,
-    onNextGroup: () -> Unit = {},
+    onNextGroup: () -> List<PhotoItem> = { emptyList() },
     onExitOverview: () -> Unit = {},
     showDonePage: Boolean = true,
 ) {
@@ -3084,6 +3090,25 @@ private fun PhotoViewerScreen(
         if (key in keptUris || key in deletedUris) return@LaunchedEffect
         decidePhoto(previousPhoto, keep = !doubleTapKeeps)
     }
+    // 下一组：在同一个大屏里直接换成下一组的第一张，不退回总览
+    fun loadNextGroup() {
+        applyDecisions()
+        val next = onNextGroup()
+        if (next.isEmpty()) {
+            onClose()
+            return
+        }
+        items = next
+        keptUris = emptySet()
+        deletedUris = emptySet()
+        decisionStack.clear()
+        appliedDecision = false
+        expandedImage = false
+        autoPlaying = false
+        lastSettledPage = 0
+        ignoreNextSettle = true
+        scope.launch { pagerState.scrollToPage(0) }
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         VerticalPager(
             state = pagerState,
@@ -3095,9 +3120,9 @@ private fun PhotoViewerScreen(
                 GroupDonePanel(
                     keptCount = keptUris.size,
                     deletedCount = deletedUris.size,
-                    stagedCount = stagedCount,
+                    stagedCount = stagedCount + deletedUris.size,
                     nextEnabled = true,
-                    onNextGroup = { finishGroup(onNextGroup) },
+                    onNextGroup = { loadNextGroup() },
                     onViewTrash = { finishGroup(onOpenTrash) },
                     onExitOverview = { finishGroup(onExitOverview) },
                 )
@@ -3111,7 +3136,7 @@ private fun PhotoViewerScreen(
                 )
             }
         }
-        if (!expandedImage) {
+        if (!expandedImage && !onDonePage) {
             Row(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -3935,24 +3960,29 @@ private fun OrganizePhotosScreen(
             }
         }
     }
-    val goNextGroup: () -> Unit = {
+    val goNextGroup: () -> List<PhotoItem> = {
         if (weeklyMode) {
             val remaining = sourcePhotos.filterNot { it.uri in processedUris }
-            if (remaining.isEmpty()) onWeeklyComplete()
-            else {
+            if (remaining.isEmpty()) {
+                onWeeklyComplete()
+                emptyList()
+            } else {
                 batchPhotos = remaining
                 visiblePhotos = remaining
                 selected = emptySet()
                 onGroupPresented(remaining.size)
+                remaining
             }
         } else {
             val nextBatch = sourcePhotos.filterNot { it.uri in processedUris }.shuffled().take(count)
-            if (nextBatch.isEmpty()) onBack()
-            else {
+            if (nextBatch.isEmpty()) {
+                emptyList()
+            } else {
                 batchPhotos = nextBatch
                 visiblePhotos = nextBatch
                 selected = emptySet()
                 onGroupPresented(nextBatch.size)
+                nextBatch
             }
         }
     }
@@ -4352,7 +4382,7 @@ BackHandler(onBack = onBack)
             categories = categories,
             onClose = { previewIndex = null },
             onOpenTrash = { previewIndex = null; onTrash(batch) },
-            onNextGroup = { previewIndex = null; batch = remaining.shuffled().take(roundSize) },
+            onNextGroup = { remaining.shuffled().take(roundSize).also { next -> batch = next } },
             onExitOverview = onBack,
             onStageDelete = { photo, previewWasOpen ->
                 stage(listOf(photo), photo.uri, previewWasOpen = previewWasOpen)
@@ -4633,6 +4663,7 @@ private fun VideoOrganizerScreen(
     var processedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var restoredGroupPending by remember { mutableStateOf(initialGroupUris != null) }
     var viewerUri by remember { mutableStateOf<Uri?>(null) }
+    var viewerSession by remember { mutableStateOf(0) }
     LaunchedEffect(visibleVideos) { onGroupChanged(visibleVideos) }
     LaunchedEffect(restoreVersion) {
         if (restoreVersion == 0 || initialGroupUris == null) return@LaunchedEffect
@@ -4654,7 +4685,9 @@ private fun VideoOrganizerScreen(
             else -> available.filter { video -> selectedMonth == null || (video.dateMillis > 0 && SimpleDateFormat(MONTH_FORMAT, Locale.CHINA).format(Date(video.dateMillis)) == selectedMonth) }
         }
         visibleVideos = next
-        viewerUri = null
+        // 下一组直接进大屏预览（第一个视频），不回总览
+        viewerSession++
+        viewerUri = next.firstOrNull()?.uri
     }
     val count = countText.toIntOrNull()?.coerceIn(1, 500) ?: 20
     val monthOptions = remember(sourceVideos) {
@@ -4679,6 +4712,7 @@ private fun VideoOrganizerScreen(
     BackHandler(onBack = onBack)
     val selectedViewerUri = viewerUri
     if (selectedViewerUri != null) {
+        key(viewerSession) {
         VideoReviewScreen(
             videos = visibleVideos,
             initialUri = selectedViewerUri,
@@ -4719,6 +4753,7 @@ private fun VideoOrganizerScreen(
             onNextGroup = { advanceVideoGroup() },
             onExitOverview = onBack,
         )
+        }
         return
     }
     Scaffold(
@@ -5449,11 +5484,11 @@ private fun VideoReviewScreen(
             }
         }
         if (showDone) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .94f)).zIndex(10f)) {
+            Box(Modifier.fillMaxSize().zIndex(10f)) {
                 GroupDonePanel(
                     keptCount = keptUris.size,
                     deletedCount = deletedUris.size,
-                    stagedCount = stagedCount,
+                    stagedCount = stagedCount + deletedUris.size,
                     nextEnabled = true,
                     onNextGroup = { closeAndApplyVideos(); onNextGroup() },
                     onViewTrash = { closeAndApplyVideos(); onTrash() },
