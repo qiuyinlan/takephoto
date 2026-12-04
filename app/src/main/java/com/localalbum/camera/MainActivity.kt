@@ -4147,6 +4147,7 @@ private fun OrganizePhotosScreen(
             onExitGame = { onGameModeChange(false) },
             onGroupChanged = onGroupChanged,
             organizedTodayCount = StatsStore.organizedToday(context),
+            onQuickNote = onQuickNote,
             onHome = { onBack() },
         )
         return
@@ -4352,6 +4353,7 @@ private fun OrganizePhotosScreen(
             canUndo = canUndo,
             onUndo = onUndo,
             autoPlayEnabled = true,
+            onQuickNote = onQuickNote,
         )
     }
     previewIndex?.let { index ->
@@ -4384,6 +4386,7 @@ private fun PhotoDeleteGameScreen(
     onExitGame: () -> Unit,
     onGroupChanged: (List<PhotoItem>) -> Unit,
     organizedTodayCount: Int,
+    onQuickNote: () -> Unit,
     onHome: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -4566,15 +4569,36 @@ BackHandler(onBack = onBack)
                     )
                 }
             }
-            NextGroupButton(
-                label = "下一组",
-                onClick = {
-                    batch = remaining.shuffled().take(roundSize)
-                    roundReviewedCount = 0
-                },
-                enabled = remaining.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                NextGroupButton(
+                    label = "下一组",
+                    onClick = {
+                        batch = remaining.shuffled().take(roundSize)
+                        roundReviewedCount = 0
+                    },
+                    enabled = remaining.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    onClick = onQuickNote,
+                    shape = RoundedCornerShape(15.dp),
+                    color = Mint,
+                    modifier = Modifier.height(46.dp),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 14.dp).height(46.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = "记录灵感", tint = Moss, modifier = Modifier.size(18.dp))
+                        Text("记录", color = Ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
             if (batch.isEmpty()) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Box(
@@ -4787,6 +4811,7 @@ BackHandler(onBack = onBack)
             stagedCount = stagedCount,
             canUndo = canUndo,
             onUndo = onUndo,
+            onQuickNote = onQuickNote,
         )
     }
     if (settingsOpen) {
