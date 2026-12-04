@@ -87,6 +87,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -2963,6 +2964,7 @@ private fun CategoryPhotosScreen(
             canUndo = canUndo,
             onUndo = onUndo,
             showDonePage = false,
+            onQuickNote = onQuickNote,
         )
     }
     previewIndex?.let { index ->
@@ -3231,6 +3233,7 @@ private fun PhotoViewerScreen(
     onNextGroup: () -> List<PhotoItem> = { emptyList() },
     onExitOverview: () -> Unit = {},
     showDonePage: Boolean = true,
+    onQuickNote: (() -> Unit)? = null,
 ) {
     val startItems = remember { photos }
     var items by remember { mutableStateOf(startItems) }
@@ -3546,7 +3549,7 @@ private fun PhotoViewerScreen(
                         Modifier
                             .size(46.dp)
                             .background(Color.Black.copy(alpha = .45f), CircleShape)
-                            .clickable { quickNote() },
+                            .clickable { onQuickNote?.invoke() },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(Icons.Filled.Edit, contentDescription = "记录灵感", tint = Color.White, modifier = Modifier.size(22.dp))
