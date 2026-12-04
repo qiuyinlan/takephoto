@@ -3009,41 +3009,48 @@ private fun Modifier.photoGridDragSelection(
             val downRoot = down.position + latestOrigin.value
             val startPhoto = latestPhotos.value.firstOrNull { latestBounds.value[it.uri]?.contains(downRoot) == true }
                 ?: return@awaitEachGesture
-            val shouldSelect = startPhoto.uri !in latestSelected.value
-            val visited = mutableSetOf<Uri>()
-            var previous = down.position
-            var directionLocked = false
+            val baseSelected = latestSelected.value
+            val shouldSelect = startPhoto.uri !in baseSelected
+            val marqueeUris = mutableSetOf<Uri>()
             var selectingDrag = false
             var finished = false
+
+            // 拖选按“起手点到当前点围成的矩形”算，不是只管手指划过的路径。
+            fun updateMarquee(currentRoot: Offset) {
+                val left = minOf(downRoot.x, currentRoot.x)
+                val right = maxOf(downRoot.x, currentRoot.x)
+                val top = minOf(downRoot.y, currentRoot.y)
+                val bottom = maxOf(downRoot.y, currentRoot.y)
+                val inside = latestPhotos.value.filter { photo ->
+                    val rect = latestBounds.value[photo.uri] ?: return@filter false
+                    rect.right >= left && rect.left <= right && rect.bottom >= top && rect.top <= bottom
+                }.mapTo(HashSet()) { it.uri }
+                inside.forEach { uri ->
+                    if (uri !in marqueeUris) latestOnSelectionChange.value(uri, shouldSelect)
+                }
+                (marqueeUris - inside).forEach { uri ->
+                    // 矩形缩回来时，恢复这些照片在起手前的选中状态
+                    latestOnSelectionChange.value(uri, uri in baseSelected)
+                }
+                marqueeUris.clear()
+                marqueeUris.addAll(inside)
+            }
+
             while (!finished) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 val point = change.position
                 if (change.pressed) {
-                    val deltaFromDown = point - down.position
-                    if (!directionLocked && deltaFromDown.getDistance() > viewConfiguration.touchSlop) {
-                        directionLocked = true
-                        // 照片浏览已改成上下滑动，网格里的拖动选择不再和纵向滚动冲突，
-                        // 所以任何方向拖动都进入选择模式。
+                    if (!selectingDrag && (point - down.position).getDistance() > viewConfiguration.touchSlop) {
                         selectingDrag = true
                         change.consume()
-                        visited.add(startPhoto.uri)
-                        latestOnSelectionChange.value(startPhoto.uri, shouldSelect)
+                        updateMarquee(downRoot)
                     }
                     if (selectingDrag) {
                         change.consume()
-                        val segmentStart = previous + latestOrigin.value
-                        val segmentEnd = point + latestOrigin.value
-                        latestPhotos.value.forEach { photo ->
-                            val rect = latestBounds.value[photo.uri] ?: return@forEach
-                            if (photo.uri !in visited && segmentIntersectsRect(segmentStart, segmentEnd, rect)) {
-                                visited.add(photo.uri)
-                                latestOnSelectionChange.value(photo.uri, shouldSelect)
-                            }
-                        }
+                        updateMarquee(point + latestOrigin.value)
                     }
                 } else finished = true
-                previous = point
             }
         }
     }
