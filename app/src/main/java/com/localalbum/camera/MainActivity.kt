@@ -1149,6 +1149,7 @@ private fun AlbumCameraApp() {
                 restoreViewerUri = restorePhotoViewerUri,
             onRestoreViewerHandled = { restorePhotoGroupUris = null; restorePhotoViewerUri = null; restorePhotoPreviewOpen = false },
                 onTrash = { trashCategory = category; trashReturnScreen = AppScreen.CATEGORY; screen = AppScreen.TRASH },
+                onQuickNote = { quickNoteVisible = true },
             )
         }
         AppScreen.ORGANIZE -> OrganizePhotosScreen(
@@ -2844,6 +2845,7 @@ private fun CategoryPhotosScreen(
     restoreViewerUri: String?,
     onRestoreViewerHandled: () -> Unit,
     onTrash: () -> Unit,
+    onQuickNote: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var photos by remember(category) { mutableStateOf(emptyList<PhotoItem>()) }
@@ -3999,6 +4001,7 @@ private fun OrganizePhotosScreen(
     onGroupPresented: (Int) -> Unit,
 ) {
     val quickNote: () -> Unit = onQuickNote
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val organizeScope = rememberCoroutineScope()
     val sourcePhotos = remember(restoreVersion, inputVersion, photos) { photos }
@@ -4944,6 +4947,7 @@ private fun VideoOrganizerScreen(
     membershipActive: Boolean,
     onQuickNote: () -> Unit,
 ) {
+    val quickNote: () -> Unit = onQuickNote
     val context = LocalContext.current
     val sourceVideos = remember(initialGroupUris, videos) { videos }
     var mode by rememberSaveable { mutableStateOf(MODE_RANDOM) }
@@ -5184,6 +5188,7 @@ private fun VideoReviewScreen(
     onMove: (VideoItem, Category) -> VideoMoveResult,
     onNextGroup: () -> Unit = {},
     onExitOverview: () -> Unit = {},
+    onQuickNote: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var currentUri by remember(initialUri) { mutableStateOf(initialUri ?: videos.firstOrNull()?.uri) }
@@ -5656,7 +5661,7 @@ private fun VideoReviewScreen(
                             Modifier
                                 .size(48.dp)
                                 .background(Color(0xFF343434), CircleShape)
-                                .clickable { onQuickNote() },
+                                .clickable { quickNote() },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Filled.Edit, contentDescription = "记录灵感", tint = Color.White, modifier = Modifier.size(22.dp))
