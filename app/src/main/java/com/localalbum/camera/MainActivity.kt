@@ -1117,6 +1117,7 @@ private fun AlbumCameraApp() {
         )
         AppScreen.MORE -> MoreScreen(
             organizedCount = organizedCount,
+            organizedToday = organizedTodayCount,
             deletedCount = deletedCount,
             clearedBytes = clearedBytes,
             storage = mediaStorage,
@@ -2038,6 +2039,7 @@ private fun HomeScreen(
 @Composable
 private fun MoreScreen(
     organizedCount: Int,
+    organizedToday: Int,
     deletedCount: Int,
     clearedBytes: Long,
     storage: MediaStorage,
@@ -2083,32 +2085,43 @@ private fun MoreScreen(
                 }
             }
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp)) {
-                        Text("整理数据", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Ink)
-                        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StatValue(label = "已整理", value = organizedCount.toString(), modifier = Modifier.weight(1f))
-                            StatValue(label = "已删除", value = deletedCount.toString(), modifier = Modifier.weight(1f))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("今日整理成果", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Ink)
+                                Text("每处理一张照片或视频，都会计入这里", style = MaterialTheme.typography.labelSmall, color = Muted, modifier = Modifier.padding(top = 3.dp))
+                            }
+                            Surface(color = Mint, shape = RoundedCornerShape(50)) {
+                                Text("今天", style = MaterialTheme.typography.labelMedium, color = Moss, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                            }
                         }
-                        Text("已清理空间", style = MaterialTheme.typography.labelMedium, color = Muted, modifier = Modifier.padding(top = 16.dp))
-                        Text(formatBytes(clearedBytes), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Moss, modifier = Modifier.padding(top = 4.dp))
+                        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            StatValue(label = "今日已整理", value = organizedToday.toString(), modifier = Modifier.weight(1f))
+                            StatValue(label = "累计已整理", value = organizedCount.toString(), modifier = Modifier.weight(1f))
+                        }
+                        Box(Modifier.fillMaxWidth().padding(vertical = 16.dp).height(1.dp).background(Mint))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text("已删除", style = MaterialTheme.typography.labelMedium, color = Muted)
+                                Text(deletedCount.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.padding(top = 3.dp))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text("已清理空间", style = MaterialTheme.typography.labelMedium, color = Muted)
+                                Text(formatBytes(clearedBytes), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Moss, modifier = Modifier.padding(top = 3.dp))
+                            }
+                        }
                     }
                 }
             }
             item {
-                Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.White, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp)) {
                         Text("媒体总览", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Ink)
-                        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StatValue(label = "照片数量", value = storage.photoCount.toString(), modifier = Modifier.weight(1f))
-                            StatValue(label = "视频数量", value = storage.videoCount.toString(), modifier = Modifier.weight(1f))
-                        }
-                        Text("相册占用空间", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.padding(top = 18.dp))
-                        Text(formatBytes(totalBytes), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Moss, modifier = Modifier.padding(top = 12.dp))
-                        Text("照片和视频合计", style = MaterialTheme.typography.labelMedium, color = Muted, modifier = Modifier.padding(top = 3.dp))
-                        Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StorageValue(label = "照片", value = formatBytes(storage.photoBytes), modifier = Modifier.weight(1f))
-                            StorageValue(label = "视频", value = formatBytes(storage.videoBytes), modifier = Modifier.weight(1f))
+                        Text("相册共占用 ${formatBytes(totalBytes)}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Moss, modifier = Modifier.padding(top = 8.dp))
+                        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            StorageValue(label = "照片 ${storage.photoCount} 张", value = formatBytes(storage.photoBytes), modifier = Modifier.weight(1f))
+                            StorageValue(label = "视频 ${storage.videoCount} 个", value = formatBytes(storage.videoBytes), modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -3129,6 +3142,12 @@ private const val KEY_DOUBLE_TAP_KEEPS = "double_tap_keeps"
 private const val KEY_SHOW_FLOATING_BUTTONS = "show_floating_buttons"
 private const val KEY_FLOATING_ON_LEFT = "floating_on_left"
 
+private const val ORGANIZE_PREFS = "organize_settings"
+private const val KEY_PHOTO_GROUP_SIZE = "photo_group_size"
+private const val KEY_VIDEO_GROUP_SIZE = "video_group_size"
+private const val KEY_GAME_ROUND_SIZE = "game_round_size"
+private const val KEY_GAME_CLICK_KEEPS = "game_click_keeps"
+
 @Composable
 private fun ViewerSettingRow(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
@@ -3163,6 +3182,7 @@ private fun GroupDonePanel(
     onNextGroup: () -> Unit,
     onViewTrash: () -> Unit,
     onExitOverview: () -> Unit,
+    organizedTodayCount: Int = 0,
 ) {
     Box(
         Modifier.fillMaxSize().background(Paper),
@@ -3190,6 +3210,13 @@ private fun GroupDonePanel(
                 color = Muted,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 6.dp),
+            )
+            Text(
+                "今天已整理 $organizedTodayCount 张",
+                color = Moss,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(top = 10.dp),
             )
             NextGroupButton(
                 label = "下一组",
@@ -3409,6 +3436,7 @@ private fun PhotoViewerScreen(
                     onNextGroup = { loadNextGroup() },
                     onViewTrash = { finishGroup(onOpenTrash) },
                     onExitOverview = { finishGroup(onExitOverview) },
+                    organizedTodayCount = StatsStore.organizedToday(context),
                 )
             } else {
                 val pagePhoto = items[page]
@@ -4013,7 +4041,8 @@ private fun OrganizePhotosScreen(
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var modeMenuExpanded by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(MODE_RANDOM) }
-    var countText by remember { mutableStateOf("20") }
+    val organizePrefs = remember(context) { context.getSharedPreferences(ORGANIZE_PREFS, Context.MODE_PRIVATE) }
+    var countText by remember { mutableStateOf(organizePrefs.getInt(KEY_PHOTO_GROUP_SIZE, 20).coerceIn(1, 500).toString()) }
     var selectedMonth by remember { mutableStateOf<String?>(null) }
     val count = countText.toIntOrNull()?.coerceIn(1, 500) ?: 20
     val restoredPhotos = sourcePhotos.orderedByUris(initialGroupUris) { it.uri }
@@ -4191,7 +4220,10 @@ private fun OrganizePhotosScreen(
                 }
             }
             if (!weeklyMode && mode == MODE_RANDOM) {
-                if (membershipActive) BatchCountSelector("本次整理", countText, "张") { countText = it }
+                if (membershipActive) BatchCountSelector("本次整理", countText, "张") { value ->
+                    countText = value
+                    value.toIntOrNull()?.coerceIn(1, 500)?.let { organizePrefs.edit().putInt(KEY_PHOTO_GROUP_SIZE, it).apply() }
+                }
                 else TextButton(onClick = onRequireMembership, modifier = Modifier.padding(horizontal = 12.dp)) { Text("自定义每组数量 · 会员") }
             } else if (!weeklyMode && monthOptions.isNotEmpty()) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -4289,7 +4321,7 @@ private fun OrganizePhotosScreen(
             onClose = { viewerIndex = null },
             onOpenTrash = { viewerIndex = null; onTrash(visiblePhotos) },
             onNextGroup = goNextGroup,
-            onExitOverview = onBack,
+            onExitOverview = { viewerIndex = null },
             onStageDelete = { photo, previewWasOpen ->
                 val group = visiblePhotos
                 processedUris = processedUris + photo.uri
@@ -4349,9 +4381,18 @@ private fun PhotoDeleteGameScreen(
 ) {
     val context = LocalContext.current
     val gameScope = rememberCoroutineScope()
+    val gamePrefs = remember(context) { context.getSharedPreferences(ORGANIZE_PREFS, Context.MODE_PRIVATE) }
     var modeMenuExpanded by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
     var previewIndex by remember { mutableStateOf<Int?>(null) }
-    var roundSize by rememberSaveable { mutableStateOf(6) }
+    var gameClickKeeps by remember { mutableStateOf(gamePrefs.getBoolean(KEY_GAME_CLICK_KEEPS, false)) }
+    var roundSize by rememberSaveable { mutableStateOf(gamePrefs.getInt(KEY_GAME_ROUND_SIZE, 6).coerceIn(1, 100)) }
+    var roundSizeText by remember { mutableStateOf(roundSize.toString()) }
+    fun applyRoundSize(size: Int) {
+        roundSize = size.coerceIn(1, 100)
+        roundSizeText = roundSize.toString()
+        gamePrefs.edit().putInt(KEY_GAME_ROUND_SIZE, roundSize).apply()
+    }
     val restoredBatch = photos.orderedByUris(initialBatchUris) { it.uri }
     val restoredBatchUris = remember(restoredBatch) { restoredBatch.mapTo(HashSet()) { it.uri } }
     // Keep the current game round stable when the parent removes a reviewed photo.
@@ -4436,15 +4477,15 @@ private fun PhotoDeleteGameScreen(
         }
     }
 BackHandler(onBack = onBack)
-    Scaffold(containerColor = Color(0xFF1C211F), topBar = {
+    Scaffold(containerColor = Paper, topBar = {
         Row(
             Modifier.fillMaxWidth().padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Ink) }
             Box {
                 IconButton(onClick = { modeMenuExpanded = true }) {
-                    Icon(Icons.Filled.SwapHoriz, "切换整理模式", tint = Color(0xFFB9E7C8))
+                    Icon(Icons.Filled.SwapHoriz, "切换整理模式", tint = Moss)
                 }
                 if (modeMenuExpanded) {
                     AlertDialog(
@@ -4486,13 +4527,14 @@ BackHandler(onBack = onBack)
                 }
             }
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text("游戏删照片", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("像切水果一样快速清理", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall)
+                Text("游戏删照片", color = Ink, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("像切水果一样快速清理", color = Muted, style = MaterialTheme.typography.labelSmall)
             }
-            IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Color.White else Color.White.copy(alpha = .35f)) }
+            IconButton(onClick = { settingsOpen = true }) { Icon(Icons.Filled.Settings, "游戏整理设置", tint = Moss) }
+            IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Filled.Undo, "撤回上一次暂存删除", tint = if (canUndo) Moss else Muted.copy(alpha = .38f)) }
             IconButton(onClick = { onTrash(batch) }) {
                 Box {
-                    Icon(Icons.Filled.DeleteOutline, "打开删除暂存区", tint = Color.White)
+                    Icon(Icons.Filled.DeleteOutline, "打开删除暂存区", tint = Moss)
                     if (stagedCount > 0) CountBadge(stagedCount, Modifier.align(Alignment.TopEnd))
                 }
             }
@@ -4503,43 +4545,82 @@ BackHandler(onBack = onBack)
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("本轮 ${batch.size} 张", color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Text("本轮 ${batch.size} 张", color = Ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                 listOf(4, 6, 8).forEach { size ->
-                    TextButton(onClick = { roundSize = size }) {
-                        Text("${size}张", color = if (roundSize == size) Color(0xFFFFA25B) else Color.White.copy(alpha = .7f), fontWeight = if (roundSize == size) FontWeight.Bold else FontWeight.Normal)
+                    TextButton(onClick = { applyRoundSize(size) }) {
+                        Text("${size}张", color = if (roundSize == size) Moss else Muted, fontWeight = if (roundSize == size) FontWeight.Bold else FontWeight.Normal)
                     }
+                }
+                TextButton(onClick = { settingsOpen = true }) {
+                    Text(
+                        if (roundSize in listOf(4, 6, 8)) "自定义" else "${roundSize}张",
+                        color = if (roundSize in listOf(4, 6, 8)) Muted else Moss,
+                        fontWeight = if (roundSize in listOf(4, 6, 8)) FontWeight.Normal else FontWeight.Bold,
+                    )
                 }
             }
             NextGroupButton(
                 label = "下一组",
-                onClick = { batch = remaining.shuffled().take(roundSize) },
+                onClick = {
+                    batch = remaining.shuffled().take(roundSize)
+                    roundReviewedCount = 0
+                },
                 enabled = remaining.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
             )
             if (batch.isEmpty()) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Box(
+                        Modifier.size(64.dp).background(Mint, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Check, contentDescription = null, tint = Moss, modifier = Modifier.size(34.dp))
+                    }
                     Text(
                         "本组已整理 $roundReviewedCount 张",
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        color = Ink,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 14.dp),
                     )
                     Text(
                         "今天已整理 $organizedTodayCount 张",
-                        color = Color.White.copy(alpha = .68f),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 7.dp),
+                        color = Muted,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(top = 6.dp),
                     )
+                    if (remaining.isNotEmpty()) {
+                        NextGroupButton(
+                            label = "下一组",
+                            onClick = {
+                                batch = remaining.shuffled().take(roundSize)
+                                roundReviewedCount = 0
+                            },
+                            modifier = Modifier.fillMaxWidth(0.72f).padding(top = 18.dp),
+                        )
+                    } else {
+                        Text(
+                            "今天的照片都看完了",
+                            color = Muted,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 14.dp),
+                        )
+                    }
                     Button(
                         onClick = onHome,
-                        modifier = Modifier.padding(top = 16.dp),
+                        modifier = Modifier.padding(top = 12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFA25B), contentColor = Ink),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                     ) { Text("回首页", maxLines = 1) }
-                    if (stagedCount > 0) TextButton(onClick = { onTrash(batch) }) { Text("\u67e5\u770b\u5220\u9664\u6682\u5b58\u533a", color = Color(0xFFFFA25B)) }
+                    if (stagedCount > 0) TextButton(onClick = { onTrash(batch) }) { Text("查看删除暂存区", color = Moss) }
                 }
             } else {
-                Text("单击暂存一张，按住划过多张连切，长按预览", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+                Text(
+                    if (gameClickKeeps) "单击保留一张，按住划过删除多张，长按预览" else "单击暂存一张，按住划过多张连切，长按预览",
+                    color = Muted,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                )
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -4610,14 +4691,18 @@ BackHandler(onBack = onBack)
                                 value = loadPhotoBitmap(context, photo, 720)
                             }
                             Surface(
-                                color = Color(0xFF294B54),
+                                color = Color.White,
                                 shape = RoundedCornerShape(14.dp),
+                                shadowElevation = 1.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(0.86f)
                                     .onGloballyPositioned { cardBounds[photo.uri] = it.boundsInRoot() }
                                     .combinedClickable(
-                                        onClick = { comboCount = 0; stage(listOf(photo)) },
+                                        onClick = {
+                                            comboCount = 0
+                                            if (gameClickKeeps) keep(photo) else stage(listOf(photo))
+                                        },
                                         onLongClick = { previewIndex = batch.indexOfFirst { it.uri == photo.uri } },
                                     ),
                             ) {
@@ -4625,8 +4710,8 @@ BackHandler(onBack = onBack)
                                     bitmapState.value?.let { bitmap ->
                                         Image(bitmap.asImageBitmap(), contentDescription = photo.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                     }
-                                    Surface(color = Color.Black.copy(alpha = .58f), modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                                        Text(photo.name, color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+                                    Surface(color = Mint.copy(alpha = .94f), modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                                        Text(photo.name, color = Ink, maxLines = 1, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
                                     }
                                 }
                             }
@@ -4677,8 +4762,11 @@ BackHandler(onBack = onBack)
             categories = categories,
             onClose = { previewIndex = null },
             onOpenTrash = { previewIndex = null; onTrash(batch) },
-            onNextGroup = { remaining.shuffled().take(roundSize).also { next -> batch = next } },
-            onExitOverview = onBack,
+            onNextGroup = {
+                roundReviewedCount = 0
+                remaining.shuffled().take(roundSize).also { next -> batch = next }
+            },
+            onExitOverview = { previewIndex = null },
             onStageDelete = { photo, previewWasOpen ->
                 stage(listOf(photo), photo.uri, previewWasOpen = previewWasOpen)
             },
@@ -4692,6 +4780,56 @@ BackHandler(onBack = onBack)
             stagedCount = stagedCount,
             canUndo = canUndo,
             onUndo = onUndo,
+        )
+    }
+    if (settingsOpen) {
+        AlertDialog(
+            onDismissRequest = { settingsOpen = false },
+            containerColor = Mint,
+            title = { Text("游戏整理设置", color = Ink, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("点击照片时", style = MaterialTheme.typography.labelLarge, color = Muted)
+                    ViewerSettingRow("保留，接着看下一张", gameClickKeeps) {
+                        gameClickKeeps = true
+                        gamePrefs.edit().putBoolean(KEY_GAME_CLICK_KEEPS, true).apply()
+                    }
+                    ViewerSettingRow("放进删除暂存区", !gameClickKeeps) {
+                        gameClickKeeps = false
+                        gamePrefs.edit().putBoolean(KEY_GAME_CLICK_KEEPS, false).apply()
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("每组照片数量", style = MaterialTheme.typography.labelLarge, color = Muted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(4, 6, 8).forEach { size ->
+                            val selected = roundSize == size
+                            Surface(
+                                onClick = { applyRoundSize(size) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) Moss else Color.White,
+                                contentColor = if (selected) Color.White else Ink,
+                            ) {
+                                Text("${size} 张", modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = roundSizeText,
+                            onValueChange = { roundSizeText = it.filter(Char::isDigit).take(3) },
+                            label = { Text("自定义张数") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { roundSizeText.toIntOrNull()?.let { applyRoundSize(it) } }) {
+                            Text("应用", color = Moss, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Text("一旦设置，下次进入仍沿用，直到再次调整。", style = MaterialTheme.typography.labelSmall, color = Muted)
+                }
+            },
+            confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("完成", color = Moss) } },
         )
     }
 }
@@ -4951,12 +5089,13 @@ private fun VideoOrganizerScreen(
     val context = LocalContext.current
     val sourceVideos = remember(initialGroupUris, videos) { videos }
     var mode by rememberSaveable { mutableStateOf(MODE_RANDOM) }
-    var countText by rememberSaveable { mutableStateOf("20") }
+    val videoPrefs = remember(context) { context.getSharedPreferences(ORGANIZE_PREFS, Context.MODE_PRIVATE) }
+    var countText by rememberSaveable { mutableStateOf(videoPrefs.getInt(KEY_VIDEO_GROUP_SIZE, 20).coerceIn(1, 500).toString()) }
     var selecting by remember { mutableStateOf(false) }
     var selectedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var selectedMonth by remember { mutableStateOf<String?>(null) }
     val restoredVideos = sourceVideos.orderedByUris(initialGroupUris) { it.uri }
-    var visibleVideos by remember { mutableStateOf(if (initialGroupUris != null) restoredVideos else sourceVideos.shuffled().take(20)) }
+    var visibleVideos by remember { mutableStateOf(if (initialGroupUris != null) restoredVideos else sourceVideos.shuffled().take(countText.toIntOrNull()?.coerceIn(1, 500) ?: 20)) }
     var processedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var restoredGroupPending by remember { mutableStateOf(initialGroupUris != null) }
     var viewerUri by remember { mutableStateOf<Uri?>(null) }
@@ -5048,7 +5187,7 @@ private fun VideoOrganizerScreen(
                 result
             },
             onNextGroup = { advanceVideoGroup() },
-            onExitOverview = onBack,
+            onExitOverview = { viewerUri = null },
         )
         }
         return
@@ -5081,7 +5220,10 @@ private fun VideoOrganizerScreen(
                 }
             }
             if (mode == MODE_RANDOM) {
-                if (membershipActive) BatchCountSelector("本次整理", countText, "个") { countText = it }
+                if (membershipActive) BatchCountSelector("本次整理", countText, "个") { value ->
+                    countText = value
+                    value.toIntOrNull()?.coerceIn(1, 500)?.let { videoPrefs.edit().putInt(KEY_VIDEO_GROUP_SIZE, it).apply() }
+                }
                 else TextButton(onClick = onRequireMembership, modifier = Modifier.padding(horizontal = 12.dp)) { Text("自定义每组数量 · 会员") }
             } else if (mode == MODE_MONTH && monthOptions.isNotEmpty()) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -5801,6 +5943,7 @@ private fun VideoReviewScreen(
                     onNextGroup = { closeAndApplyVideos(); onNextGroup() },
                     onViewTrash = { closeAndApplyVideos(); onTrash() },
                     onExitOverview = { closeAndApplyVideos(); onExitOverview() },
+                    organizedTodayCount = StatsStore.organizedToday(context),
                 )
             }
         }
