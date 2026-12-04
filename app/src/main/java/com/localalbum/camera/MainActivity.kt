@@ -85,7 +85,8 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,6 +97,7 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
@@ -302,7 +304,7 @@ private sealed interface UndoableStage {
 private fun PhotoItem.belongsTo(category: Category): Boolean =
     sourceKey == (category.folderUri ?: "DCIM/${category.name}")
 
-private enum class AppScreen { HOME, MORE, MEMBERSHIP, CATEGORY, ORGANIZE, TRASH, IMPORT, VIDEOS, VIDEO_TRASH }
+private enum class AppScreen { HOME, MORE, MEMBERSHIP, CATEGORY, ORGANIZE, TRASH, IMPORT, VIDEOS, VIDEO_TRASH, IDEAS }
 
 private const val MODE_RANDOM = "\u968f\u673a\u6574\u7406"
 private const val MODE_MONTH = "\u6309\u6708\u4efd\u6574\u7406"
@@ -402,6 +404,14 @@ private fun AlbumCameraApp() {
     var pendingWidgetCategoryId by remember { mutableStateOf<Int?>(null) }
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
     var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
+    var ideas by remember { mutableStateOf(emptyList<IdeaNote>()) }
+    var quickNoteVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        ideas = withContext(Dispatchers.IO) { IdeaStore.load(context) }
+    }
+    LaunchedEffect(quickNoteVisible) {
+        if (quickNoteVisible) ideas = withContext(Dispatchers.IO) { IdeaStore.load(context) }
+    }
     var serverVerifiedMembership by remember { mutableStateOf(MembershipTokenStore.isEntitlementActive(context)) }
     var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     var downloadedUpdate by remember { mutableStateOf<java.io.File?>(null) }
@@ -910,6 +920,26 @@ private fun AlbumCameraApp() {
         if (categories.isNotEmpty() && categories.none { it.name == selectedCategory }) selectedCategory = categories.first().name
     }
 
+    if (quickNoteVisible) {
+        IdeaEditDialog(
+            title = "记一条灵感",
+            initial = "",
+            onDismiss = { quickNoteVisible = false },
+            onConfirm = { text ->
+                quickNoteVisible = false
+                screenScope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        val updated = IdeaStore.load(context) + IdeaNote(IdeaStore.newId(), text, System.currentTimeMillis())
+                        IdeaStore.save(context, updated)
+                        updated
+                    }
+                    ideas = saved
+                    showActionFeedback(context, "已记录，共 ${saved.size} 条")
+                }
+            },
+        )
+    }
+
     if (cameraOpen) {
         CameraScreen(
             category = categories.firstOrNull { it.name == selectedCategory } ?: Category(selectedCategory),
@@ -1081,6 +1111,8 @@ private fun AlbumCameraApp() {
                 }
             },
             onVideoTrash = { trashCategory = null; trashReturnScreen = AppScreen.HOME; screen = AppScreen.VIDEO_TRASH },
+            onIdeas = { screen = AppScreen.IDEAS },
+            ideaCount = ideas.size,
         )
         AppScreen.MORE -> MoreScreen(
             organizedCount = organizedCount,
@@ -1092,6 +1124,9 @@ private fun AlbumCameraApp() {
             onCheckUpdates = { checkAppUpdate(manual = true) },
             updateBusy = updateBusy,
             updateMessage = updateMessage,
+        )
+        AppScreen.IDEAS -> IdeasScreen(
+            onBack = { screen = AppScreen.HOME },
         )
         AppScreen.MEMBERSHIP -> MembershipScreen(
             onBack = { screen = AppScreen.HOME },
@@ -1212,6 +1247,7 @@ private fun AlbumCameraApp() {
                 trashReturnScreen = AppScreen.HOME
                 screen = AppScreen.TRASH
             },
+            onQuickNote = { quickNoteVisible = true },
             restorePreviewOpen = restorePhotoPreviewOpen,
         )
         AppScreen.TRASH -> TrashScreen(
@@ -1409,6 +1445,7 @@ private fun AlbumCameraApp() {
             },
             onRequireMembership = ::openMembership,
             membershipActive = serverVerifiedMembership,
+            onQuickNote = { quickNoteVisible = true },
         )
         AppScreen.VIDEO_TRASH -> VideoTrashScreen(
             videos = videoTrash,
@@ -1833,6 +1870,8 @@ private fun HomeScreen(
     onImport: () -> Unit,
     onVideos: () -> Unit,
     onVideoTrash: () -> Unit,
+    onIdeas: () -> Unit,
+    ideaCount: Int,
 ) {
     val context = LocalContext.current
     val organizeInteraction = remember { MutableInteractionSource() }
@@ -1841,6 +1880,12 @@ private fun HomeScreen(
     Scaffold(containerColor = Paper, bottomBar = {
         NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
             NavigationBarItem(selected = true, onClick = {}, icon = { Icon(Icons.Filled.Home, "首页") }, label = { Text("首页") })
+            NavigationBarItem(selected = false, onClick = onIdeas, icon = {
+                Box {
+                    Icon(Icons.Filled.Edit, "记录")
+                    if (ideaCount > 0) CountBadge(ideaCount, Modifier.align(Alignment.TopEnd))
+                }
+            }, label = { Text("记录") })
             NavigationBarItem(selected = false, onClick = onMore, icon = { Icon(Icons.Filled.MoreHoriz, "更多") }, label = { Text("更多") })
         }
     }) { padding ->
@@ -2071,6 +2116,207 @@ private fun MoreScreen(
             }
         }
     }
+}
+
+@Composable
+private fun IdeasScreen(
+    onBack: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    var ideas by remember { mutableStateOf(emptyList<IdeaNote>()) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        ideas = withContext(Dispatchers.IO) { IdeaStore.load(context) }
+    }
+    fun persist(updated: List<IdeaNote>) {
+        ideas = updated
+        scope.launch { runCatching { withContext(Dispatchers.IO) { IdeaStore.save(context, updated) } } }
+    }
+    val clipboard = LocalClipboardManager.current
+    var selecting by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showAdd by remember { mutableStateOf(false) }
+    var input by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<IdeaNote?>(null) }
+    var showCopyMenu by remember { mutableStateOf(false) }
+    var confirmDeleteSelected by remember { mutableStateOf(false) }
+
+    fun copyAll() {
+        if (ideas.isEmpty()) { showActionFeedback(context, "还没有记录"); return }
+        val text = ideas.joinToString("\n") { "· " + it.text }
+        clipboard.setText(AnnotatedString(text))
+        showActionFeedback(context, "已复制 ${ideas.size} 条记录")
+    }
+
+    Scaffold(
+        containerColor = Paper,
+        bottomBar = {
+            NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
+                NavigationBarItem(selected = false, onClick = onBack, icon = { Icon(Icons.Filled.Home, "首页") }, label = { Text("首页") })
+                NavigationBarItem(selected = true, onClick = {}, icon = { Icon(Icons.Filled.Edit, "记录") }, label = { Text("记录") })
+            }
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 16.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (selecting) "已选 ${selected.size} 条" else "灵感记录", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Ink)
+                    Text(if (selecting) "点选条目前后勾选" else "整理照片时随手记下，一次一条", style = MaterialTheme.typography.labelMedium, color = Muted, modifier = Modifier.padding(top = 3.dp))
+                }
+                if (selecting) {
+                    IconButton(onClick = {
+                        if (selected.isEmpty()) showActionFeedback(context, "先选几条")
+                        else { clipboard.setText(AnnotatedString(ideas.filter { it.id in selected }.joinToString("\n") { "· " + it.text })); showActionFeedback(context, "已复制所选") }
+                    }) { Icon(Icons.Filled.Check, "复制所选", tint = Moss) }
+                    IconButton(onClick = { if (selected.isNotEmpty()) confirmDeleteSelected = true }) { Icon(Icons.Filled.DeleteOutline, "删除所选", tint = Moss) }
+                    IconButton(onClick = { selecting = false; selected = emptySet() }) { Icon(Icons.Filled.Close, "取消选择", tint = Moss) }
+                } else {
+                    Box {
+                        IconButton(onClick = { showCopyMenu = true }) { Icon(Icons.Filled.Share, "复制全部", tint = Moss) }
+                        DropdownMenu(expanded = showCopyMenu, onDismissRequest = { showCopyMenu = false }) {
+                            DropdownMenuItem(text = { Text("一键复制全部") }, onClick = { showCopyMenu = false; copyAll() })
+                            DropdownMenuItem(text = { Text("选择条目复制") }, onClick = { showCopyMenu = false; selecting = true; selected = emptySet() })
+                        }
+                    }
+                }
+            }
+            if (ideas.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Filled.Edit, contentDescription = null, tint = Muted, modifier = Modifier.size(30.dp))
+                        Text("还没有记录", color = Muted, modifier = Modifier.padding(top = 8.dp))
+                        Text("点右下角 + 添加第一条", style = MaterialTheme.typography.labelSmall, color = Muted, modifier = Modifier.padding(top = 2.dp))
+                    }
+                }
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 90.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(ideas, key = { it.id }) { note ->
+                        val isSel = note.id in selected
+                        Surface(
+                            onClick = {
+                                if (selecting) selected = if (isSel) selected - note.id else selected + note.id
+                                else editing = note
+                            },
+                            color = if (isSel) Moss.copy(alpha = .14f) else Color.White,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (selecting) {
+                                    Icon(
+                                        if (isSel) Icons.Filled.CheckBox else Icons.Filled.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (isSel) Moss else Muted,
+                                        modifier = Modifier.size(20.dp).padding(end = 0.dp),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(note.text, style = MaterialTheme.typography.bodyMedium, color = Ink)
+                                    Text(
+                                        formatMediaDate(note.createdMillis),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Muted,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                                if (!selecting) {
+                                    IconButton(onClick = {
+                                        persist(ideas.filterNot { it.id == note.id })
+                                    }) {
+                                        Icon(Icons.Filled.DeleteOutline, "删除", tint = Muted, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            FilledIconButton(
+                onClick = { input = ""; showAdd = true },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 18.dp).size(52.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Moss, contentColor = Color.White),
+            ) { Icon(Icons.Filled.Add, "添加记录") }
+        }
+    }
+
+    if (showAdd) {
+        IdeaEditDialog(
+            title = "记一条灵感",
+            initial = input,
+            onDismiss = { showAdd = false },
+            onConfirm = { text ->
+                persist(ideas + IdeaNote(IdeaStore.newId(), text, System.currentTimeMillis()))
+                showAdd = false
+            },
+        )
+    }
+    editing?.let { note ->
+        IdeaEditDialog(
+            title = "编辑记录",
+            initial = note.text,
+            onDismiss = { editing = null },
+            onConfirm = { text ->
+                persist(ideas.map { if (it.id == note.id) it.copy(text = text) else it })
+                editing = null
+            },
+        )
+    }
+    if (confirmDeleteSelected) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteSelected = false },
+            title = { Text("删除所选记录？") },
+            text = { Text("共 ${selected.size} 条，删除后不能恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    persist(ideas.filterNot { it.id in selected })
+                    selected = emptySet(); selecting = false; confirmDeleteSelected = false
+                }) {
+                    Text("删除", color = Color(0xFFD33B3B))
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteSelected = false }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun IdeaEditDialog(
+    title: String,
+    initial: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("内容") },
+                placeholder = { Text("想到什么就写什么") },
+                minLines = 3,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(text.trim()) }, enabled = text.isNotBlank()) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 @Composable
@@ -2396,6 +2642,39 @@ internal object CategoryStore {
             .apply()
         CategoryCaptureWidget.updateAll(context)
     }
+}
+
+private data class IdeaNote(val id: String, val text: String, val createdMillis: Long)
+
+private object IdeaStore {
+    private const val PREFS = "idea_notes"
+    private const val KEY = "items"
+
+    fun load(context: Context): List<IdeaNote> = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .getString(KEY, null)?.let { raw ->
+            runCatching {
+                val arr = org.json.JSONArray(raw)
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val text = o.optString("text")
+                    if (text.isBlank()) null else IdeaNote(
+                        id = o.optString("id").ifBlank { System.currentTimeMillis().toString() },
+                        text = text,
+                        createdMillis = o.optLong("created"),
+                    )
+                }
+            }.getOrDefault(emptyList())
+        } ?: emptyList()
+
+    fun save(context: Context, notes: List<IdeaNote>) {
+        val arr = org.json.JSONArray()
+        notes.forEach { n ->
+            arr.put(org.json.JSONObject().put("id", n.id).put("text", n.text).put("created", n.createdMillis))
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
+    }
+
+    fun newId(): String = "${System.currentTimeMillis()}-${(0..999).random()}"
 }
 
 private object StatsStore {
@@ -3263,6 +3542,15 @@ private fun PhotoViewerScreen(
                     ) {
                         Icon(Icons.Filled.Close, contentDescription = "删除", tint = Color.White, modifier = Modifier.size(26.dp))
                     }
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .background(Color.Black.copy(alpha = .45f), CircleShape)
+                            .clickable { quickNote() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = "记录灵感", tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
                 }
             }
             // 底部悬浮：名称 / 日期 / 分类
@@ -3702,11 +3990,12 @@ private fun OrganizePhotosScreen(
     weeklyComplete: Boolean,
     onRestartWeekly: () -> Unit,
     onWeeklyComplete: () -> Unit,
+    onQuickNote: () -> Unit,
     restorePreviewOpen: Boolean,
     onGroupChanged: (List<PhotoItem>) -> Unit,
     onGroupPresented: (Int) -> Unit,
 ) {
-    val context = LocalContext.current
+    val quickNote: () -> Unit = onQuickNote
     val focusManager = LocalFocusManager.current
     val organizeScope = rememberCoroutineScope()
     val sourcePhotos = remember(restoreVersion, inputVersion, photos) { photos }
@@ -4650,6 +4939,7 @@ private fun VideoOrganizerScreen(
     onMove: (VideoItem, Category) -> VideoMoveResult,
     onRequireMembership: () -> Unit,
     membershipActive: Boolean,
+    onQuickNote: () -> Unit,
 ) {
     val context = LocalContext.current
     val sourceVideos = remember(initialGroupUris, videos) { videos }
@@ -5358,6 +5648,15 @@ private fun VideoReviewScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Filled.Close, contentDescription = "暂存删除", tint = Color.White, modifier = Modifier.size(26.dp))
+                        }
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .background(Color(0xFF343434), CircleShape)
+                                .clickable { onQuickNote() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = "记录灵感", tint = Color.White, modifier = Modifier.size(22.dp))
                         }
                     }
                 }
