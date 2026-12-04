@@ -5190,6 +5190,7 @@ private fun VideoReviewScreen(
     onExitOverview: () -> Unit = {},
     onQuickNote: () -> Unit = {},
 ) {
+    val quickNote: () -> Unit = onQuickNote
     val context = LocalContext.current
     var currentUri by remember(initialUri) { mutableStateOf(initialUri ?: videos.firstOrNull()?.uri) }
     var showDone by remember { mutableStateOf(false) }
