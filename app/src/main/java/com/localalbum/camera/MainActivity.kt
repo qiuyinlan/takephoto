@@ -362,15 +362,6 @@ class MainActivity : ComponentActivity() {
 
     fun consumeWidgetLaunch(): Intent? = widgetLaunch.also { widgetLaunch = null }
 
-    /** 两个整理按钮共用一次点击保护：一次按下只允许一个进入，避免同时触发。 */
-    private var organizeTapAt = 0L
-    private fun beginOrganizeTap(): Boolean {
-        val now = System.currentTimeMillis()
-        if (now - organizeTapAt < 700L) return false
-        organizeTapAt = now
-        return true
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         widgetLaunch = intent
@@ -416,6 +407,13 @@ private fun AlbumCameraApp() {
     var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
     var ideas by remember { mutableStateOf(emptyList<IdeaNote>()) }
     var quickNoteVisible by remember { mutableStateOf(false) }
+    val organizeTapAt = remember { mutableStateOf(0L) }
+    fun beginOrganizeTap(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - organizeTapAt.value < 700L) return false
+        organizeTapAt.value = now
+        return true
+    }
     LaunchedEffect(Unit) {
         ideas = withContext(Dispatchers.IO) { IdeaStore.load(context) }
     }
