@@ -362,6 +362,15 @@ class MainActivity : ComponentActivity() {
 
     fun consumeWidgetLaunch(): Intent? = widgetLaunch.also { widgetLaunch = null }
 
+    /** 两个整理按钮共用一次点击保护：一次按下只允许一个进入，避免同时触发。 */
+    private var organizeTapAt = 0L
+    private fun beginOrganizeTap(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - organizeTapAt < 700L) return false
+        organizeTapAt = now
+        return true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         widgetLaunch = intent
@@ -987,7 +996,8 @@ private fun AlbumCameraApp() {
             onDelete = { name -> pendingDeleteCategory = categories.firstOrNull { it.name == name } },
             onShoot = { screen = AppScreen.HOME; cameraOpen = true },
             onShootCategory = { category -> selectedCategory = category.name; screen = AppScreen.HOME; cameraOpen = true },
-            onOrganize = {
+            onOrganize = organize@{
+                if (!beginOrganizeTap()) return@organize
                 if (!serverVerifiedMembership && dailyPhotoUsed >= 100) {
                     openMembership()
                 } else {
@@ -1031,7 +1041,8 @@ private fun AlbumCameraApp() {
                 }
                 }
             },
-            onOrganizeWeek = {
+            onOrganizeWeek = organizeWeek@{
+                if (!beginOrganizeTap()) return@organizeWeek
                 requireCachedMembership {
                 clearUndoSession()
                 organizeWeeklyMode = true
@@ -1963,7 +1974,6 @@ private fun HomeScreen(
                         )
                         Button(
                             onClick = onOrganizeWeek,
-                            enabled = !organizeLoading,
                             modifier = Modifier.fillMaxWidth().height(52.dp).bubbleSurface(Color(0xFFE4F7EE)).buttonFeedback(weeklyInteraction, Moss),
                             interactionSource = weeklyInteraction,
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, focusedElevation = 0.dp, hoveredElevation = 0.dp, disabledElevation = 0.dp),
