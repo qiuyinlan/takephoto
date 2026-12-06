@@ -855,6 +855,8 @@ private fun AlbumCameraApp() {
                 val gameMode = pendingWidgetOrganizerAction == OrganizerWidgetActions.GAME
                 organizeGameMode = gameMode
                 restorePhotoGroupUris = null
+                organizeSessionGroupUris = null
+                organizeGameSessionGroupUris = null
                 if (ContextCompat.checkSelfPermission(context, photoPermission) != PackageManager.PERMISSION_GRANTED) {
                     pendingOrganize = true
                     photoPermissionLauncher.launch(photoPermission)
@@ -1000,7 +1002,10 @@ private fun AlbumCameraApp() {
                     openMembership()
                 } else {
                 organizeWeeklyMode = false
+                organizeGameMode = false
                 restorePhotoGroupUris = null
+                organizeSessionGroupUris = null
+                organizeGameSessionGroupUris = null
                 if (loadingOrganize) {
                     Toast.makeText(context, "正在读取照片，请稍候", Toast.LENGTH_SHORT).show()
                 } else if (ContextCompat.checkSelfPermission(context, photoPermission) != PackageManager.PERMISSION_GRANTED) {
@@ -1049,6 +1054,7 @@ private fun AlbumCameraApp() {
                 organizeSessionGroupUris = null
                 weeklyComplete = false
                 weeklySessionStagedUris = emptySet()
+                organizeGameSessionGroupUris = null
                 if (loadingOrganize) {
                     Toast.makeText(context, "正在读取照片，请稍候", Toast.LENGTH_SHORT).show()
                 } else if (ContextCompat.checkSelfPermission(context, photoPermission) != PackageManager.PERMISSION_GRANTED) {
