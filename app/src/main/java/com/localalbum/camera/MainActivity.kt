@@ -5805,24 +5805,24 @@ private fun VideoReviewScreen(
                     Column(
                         Modifier
                             .align(if (floatingOnLeft) Alignment.Start else Alignment.End)
-                            .padding(start = if (floatingOnLeft) 10.dp else 0.dp, end = if (floatingOnLeft) 0.dp else 10.dp)
+                            .padding(start = if (floatingOnLeft) 12.dp else 0.dp, end = if (floatingOnLeft) 0.dp else 12.dp)
                             .zIndex(5f),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
                             Modifier
-                                .size(48.dp)
-                                .background(Color.White.copy(alpha = .12f), CircleShape)
+                                .size(46.dp)
+                                .background(Color.Black.copy(alpha = .45f), CircleShape)
                                 .clickable { togglePlayback() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (isPlaying) "暂停视频" else "播放视频", tint = Color.White, modifier = Modifier.size(24.dp))
+                            Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (isPlaying) "暂停视频" else "播放视频", tint = Color.White, modifier = Modifier.size(22.dp))
                         }
                         Box(
                             Modifier
-                                .size(48.dp)
-                                .background(Color.White, CircleShape)
+                                .size(46.dp)
+                                .background(Color.Black.copy(alpha = .45f), CircleShape)
                                 .clickable {
                                     val video = currentVideo ?: return@clickable
                                     decideVideo(video, keep = true)
@@ -5830,12 +5830,12 @@ private fun VideoReviewScreen(
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Filled.Check, contentDescription = "保留", tint = Ink, modifier = Modifier.size(28.dp))
+                            Icon(Icons.Filled.Check, contentDescription = "保留", tint = Color.White, modifier = Modifier.size(26.dp))
                         }
                         Box(
                             Modifier
-                                .size(48.dp)
-                                .background(Color(0xFF343434), CircleShape)
+                                .size(46.dp)
+                                .background(Color.Black.copy(alpha = .45f), CircleShape)
                                 .clickable {
                                     currentVideo?.let { video ->
                                         decideVideo(video, keep = false)
@@ -5848,8 +5848,8 @@ private fun VideoReviewScreen(
                         }
                         Box(
                             Modifier
-                                .size(48.dp)
-                                .background(Color(0xFF343434), CircleShape)
+                                .size(46.dp)
+                                .background(Color.Black.copy(alpha = .45f), CircleShape)
                                 .clickable { quickNote() },
                             contentAlignment = Alignment.Center,
                         ) {
