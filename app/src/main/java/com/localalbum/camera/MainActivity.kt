@@ -1792,6 +1792,18 @@ private fun sharePhoto(context: Context, photo: PhotoItem) {
         .onFailure { Toast.makeText(context, "无法分享这张照片", Toast.LENGTH_SHORT).show() }
 }
 
+private fun shareVideo(context: Context, video: VideoItem) {
+    val resolver = context.contentResolver
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = resolver.getType(video.uri) ?: "video/*"
+        putExtra(Intent.EXTRA_STREAM, video.uri)
+        clipData = ClipData.newUri(resolver, video.name, video.uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching { context.startActivity(Intent.createChooser(shareIntent, "分享视频")) }
+        .onFailure { Toast.makeText(context, "无法分享这个视频", Toast.LENGTH_SHORT).show() }
+}
+
 @Composable
 private fun CountBadge(count: Int, modifier: Modifier = Modifier) {
     Surface(color = BadgeGreen, shape = CircleShape, modifier = modifier.size(18.dp)) {
@@ -5996,6 +6008,9 @@ private fun VideoReviewScreen(
                             color = Color.White.copy(alpha = .62f),
                             style = MaterialTheme.typography.labelSmall,
                         )
+                    }
+                    IconButton(onClick = { currentVideo?.let { shareVideo(context, it) } }, enabled = currentVideo != null) {
+                        Icon(Icons.Filled.Share, "分享视频", tint = Color.White)
                     }
                     IconButton(onClick = { settingsOpen = true }) {
                         Icon(Icons.Filled.Settings, "浏览设置", tint = Color.White)
