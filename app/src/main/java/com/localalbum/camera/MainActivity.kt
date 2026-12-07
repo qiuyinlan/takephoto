@@ -214,6 +214,7 @@ import java.util.Date
 import java.util.Locale
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.util.concurrent.Executor
 import java.io.File
@@ -2144,6 +2145,9 @@ private fun MoreScreen(
                 }
             }
             item {
+                OrganizeCalendarCard()
+            }
+            item {
                 Surface(color = Color.White, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp)) {
                         Text("媒体总览", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Ink)
@@ -2160,6 +2164,135 @@ private fun MoreScreen(
             }
         }
     }
+}
+
+@Composable
+private fun OrganizeCalendarCard() {
+    val context = LocalContext.current
+    val totalByDay = remember { StatsStore.dailyTotals(context) }
+    val photoByDay = remember { StatsStore.dailyPhotoCounts(context) }
+    val today = LocalDate.now()
+    var month by remember { mutableStateOf(YearMonth.now()) }
+    var selectedDate by remember { mutableStateOf(today) }
+
+    val daysInMonth = month.lengthOfMonth()
+    val monthMax = (1..daysInMonth).maxOfOrNull { totalByDay[month.atDay(it)] ?: 0 } ?: 0
+    val selectedTotal = totalByDay[selectedDate] ?: 0
+    val selectedPhoto = photoByDay[selectedDate] ?: 0
+    val selectedVideo = (selectedTotal - selectedPhoto).coerceAtLeast(0)
+
+    Surface(color = Color.White, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("整理日历", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Ink)
+                    Text("颜色越深，当天整理得越多", style = MaterialTheme.typography.labelSmall, color = Muted, modifier = Modifier.padding(top = 3.dp))
+                }
+                IconButton(onClick = {
+                    month = month.minusMonths(1)
+                    if (YearMonth.from(selectedDate) != month) selectedDate = month.atDay(1)
+                }) {
+                    Icon(Icons.Filled.ChevronLeft, contentDescription = "上个月", tint = Moss)
+                }
+                Text(
+                    "${month.year}年${month.monthValue}月",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Ink,
+                    modifier = Modifier
+                        .padding(horizontal = 2.dp)
+                        .pointerInput(Unit) {
+                            detectTapGestures(onDoubleTap = {
+                                month = YearMonth.now()
+                                selectedDate = LocalDate.now()
+                            })
+                        },
+                )
+                IconButton(onClick = {
+                    month = month.plusMonths(1)
+                    if (YearMonth.from(selectedDate) != month) selectedDate = month.atDay(1)
+                }) {
+                    Icon(Icons.Filled.ChevronRight, contentDescription = "下个月", tint = Moss)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                listOf("一", "二", "三", "四", "五", "六", "日").forEach { label ->
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Muted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            val offset = (month.atDay(1).dayOfWeek.value + 6) % 7
+            val rowCount = (offset + daysInMonth + 6) / 7
+            for (row in 0 until rowCount) {
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    for (col in 0..6) {
+                        val day = row * 7 + col - offset + 1
+                        Box(Modifier.weight(1f).padding(2.dp)) {
+                            if (day in 1..daysInMonth) {
+                                val date = month.atDay(day)
+                                val count = totalByDay[date] ?: 0
+                                val ratio = if (monthMax <= 0) 0f else count.toFloat() / monthMax
+                                val strong = count > 0 && ratio >= .55f
+                                val decorated = when {
+                                    date == selectedDate -> Modifier.border(2.dp, Moss, RoundedCornerShape(8.dp))
+                                    date == today -> Modifier.border(1.dp, Moss.copy(alpha = .45f), RoundedCornerShape(8.dp))
+                                    else -> Modifier
+                                }
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .background(heatColor(count, ratio), RoundedCornerShape(8.dp))
+                                        .then(decorated)
+                                        .clickable { selectedDate = date },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        day.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (strong) Color.White else Ink,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Surface(color = Mint, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Text(
+                        "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Muted,
+                    )
+                    Text(
+                        if (selectedTotal > 0) "整理 $selectedTotal 个 · 照片 $selectedPhoto 张 · 视频 $selectedVideo 个" else "这天还没有整理记录",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = if (selectedTotal > 0) Ink else Muted,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+            }
+            Text(
+                "双击月份回到今天",
+                style = MaterialTheme.typography.labelSmall,
+                color = Muted,
+                modifier = Modifier.padding(top = 8.dp, start = 2.dp),
+            )
+        }
+    }
+}
+
+private fun heatColor(count: Int, ratio: Float): Color {
+    if (count <= 0) return Color(0xFFEDF3F0)
+    val alpha = (0.22f + 0.72f * ratio.coerceIn(0f, 1f))
+    return Moss.copy(alpha = alpha)
 }
 
 @Composable
@@ -2733,6 +2866,8 @@ private object StatsStore {
     private const val PHOTO_TODAY = "photo_today"
     private const val VIDEO_TODAY = "video_today"
     private const val SPLIT_MIGRATED = "split_migrated"
+    private const val DAY_TOTAL_PREFIX = "day_total_"
+    private const val DAY_PHOTO_PREFIX = "day_photo_"
 
     // 旧版本只记了照片+视频混在一起的数，首次读新字段时把老数据并进照片计数
     private fun shared(context: Context): SharedPreferences {
@@ -2775,13 +2910,40 @@ private object StatsStore {
         fun todayCount(key: String): Int = if (sameDay) prefs.getInt(key, 0) else 0
         val totalKey = if (video) VIDEO_TOTAL else PHOTO_TOTAL
         val todayKey = if (video) VIDEO_TODAY else PHOTO_TODAY
+        val dayTotalKey = DAY_TOTAL_PREFIX + today
+        val dayPhotoKey = DAY_PHOTO_PREFIX + today
         prefs.edit()
             .putInt(totalKey, (prefs.getInt(totalKey, 0) + amount).coerceAtLeast(0))
             .putInt(todayKey, (todayCount(todayKey) + amount).coerceAtLeast(0))
             .putInt(ORGANIZED, (prefs.getInt(ORGANIZED, 0) + amount).coerceAtLeast(0))
             .putInt(TODAY_KEY, (todayCount(TODAY_KEY) + amount).coerceAtLeast(0))
+            .putInt(dayTotalKey, (prefs.getInt(dayTotalKey, 0) + amount).coerceAtLeast(0))
+            .putInt(dayPhotoKey, (prefs.getInt(dayPhotoKey, 0) + if (video) 0 else amount).coerceAtLeast(0))
             .putString(TODAY_DATE_KEY, today)
             .apply()
+    }
+
+    // 每天整理的媒体总数（照片 + 视频），用于日历热力图
+    fun dailyTotals(context: Context): Map<LocalDate, Int> = daily(context, DAY_TOTAL_PREFIX)
+
+    // 每天整理的视频个数 = 总数 - 照片数
+    fun dailyVideoCounts(context: Context): Map<LocalDate, Int> {
+        val totals = daily(context, DAY_TOTAL_PREFIX)
+        val photos = daily(context, DAY_PHOTO_PREFIX)
+        return totals.mapValues { (date, total) -> (total - (photos[date] ?: 0)).coerceAtLeast(0) }
+    }
+
+    fun dailyPhotoCounts(context: Context): Map<LocalDate, Int> = daily(context, DAY_PHOTO_PREFIX)
+
+    private fun daily(context: Context, prefix: String): Map<LocalDate, Int> {
+        val result = mutableMapOf<LocalDate, Int>()
+        shared(context).all.forEach { (key, value) ->
+            if (!key.startsWith(prefix)) return@forEach
+            val date = runCatching { LocalDate.parse(key.removePrefix(prefix)) }.getOrNull() ?: return@forEach
+            val count = (value as? Int) ?: return@forEach
+            if (count > 0) result[date] = count
+        }
+        return result
     }
 
     fun addDeleted(context: Context, amount: Int) {
