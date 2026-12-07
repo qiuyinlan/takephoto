@@ -449,8 +449,10 @@ private fun AlbumCameraApp() {
     var trash by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var videoTrash by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
-    var organizedCount by remember { mutableStateOf(StatsStore.organized(context)) }
-    var organizedTodayCount by remember { mutableStateOf(StatsStore.organizedToday(context)) }
+    var organizedPhotoToday by remember { mutableStateOf(StatsStore.photoToday(context)) }
+    var organizedVideoToday by remember { mutableStateOf(StatsStore.videoToday(context)) }
+    var organizedPhotoTotal by remember { mutableStateOf(StatsStore.photoTotal(context)) }
+    var organizedVideoTotal by remember { mutableStateOf(StatsStore.videoTotal(context)) }
     var deletedCount by remember { mutableStateOf(StatsStore.deleted(context)) }
     var clearedBytes by remember { mutableStateOf(StatsStore.deletedBytes(context)) }
     var reviewedPhotoKeys by remember { mutableStateOf(ReviewedStore.photos(context)) }
@@ -597,11 +599,16 @@ private fun AlbumCameraApp() {
         mediaChangeToken++
     }
     var pendingVideoReview by remember { mutableStateOf(false) }
-    fun recordOrganized(amount: Int) {
+    fun recordOrganized(amount: Int, video: Boolean = false) {
         if (amount != 0) {
-            StatsStore.addOrganized(context, amount)
-            organizedCount = (organizedCount + amount).coerceAtLeast(0)
-            organizedTodayCount = (organizedTodayCount + amount).coerceAtLeast(0)
+            StatsStore.addOrganized(context, amount, video)
+            if (video) {
+                organizedVideoTotal = (organizedVideoTotal + amount).coerceAtLeast(0)
+                organizedVideoToday = (organizedVideoToday + amount).coerceAtLeast(0)
+            } else {
+                organizedPhotoTotal = (organizedPhotoTotal + amount).coerceAtLeast(0)
+                organizedPhotoToday = (organizedPhotoToday + amount).coerceAtLeast(0)
+            }
         }
     }
     fun recordDeleted(amount: Int, bytes: Long = 0L) {
@@ -634,7 +641,7 @@ private fun AlbumCameraApp() {
         DailyUsageStore.mark(context, item.uri, photoUsage = false)
         dailyVideoUsed = DailyUsageStore.count(context, photoUsage = false)
         reviewedVideoKeys = reviewedVideoKeys + key
-        recordOrganized(1)
+        recordOrganized(1, video = true)
         return true
     }
     fun undoLastStage() {
@@ -672,7 +679,7 @@ private fun AlbumCameraApp() {
                     dailyVideoUsed = DailyUsageStore.count(context, photoUsage = false)
                     reviewedVideoKeys = reviewedVideoKeys - action.item.uri.toString()
                 }
-                recordOrganized(-action.organizedAmount)
+                recordOrganized(-action.organizedAmount, video = true)
             }
         }
         if (action.origin == AppScreen.ORGANIZE || action.origin == AppScreen.VIDEOS) undoRestoreVersion++
@@ -1131,8 +1138,10 @@ private fun AlbumCameraApp() {
             ideaCount = ideas.size,
         )
         AppScreen.MORE -> MoreScreen(
-            organizedCount = organizedCount,
-            organizedToday = organizedTodayCount,
+            photoToday = organizedPhotoToday,
+            videoToday = organizedVideoToday,
+            photoTotal = organizedPhotoTotal,
+            videoTotal = organizedVideoTotal,
             deletedCount = deletedCount,
             clearedBytes = clearedBytes,
             storage = mediaStorage,
@@ -1478,7 +1487,7 @@ private fun AlbumCameraApp() {
                     if (action.organizedAmount > 0) {
                         ReviewedStore.unmarkVideo(context, action.item.uri)
                         reviewedVideoKeys = reviewedVideoKeys - action.item.uri.toString()
-                        recordOrganized(-action.organizedAmount)
+                        recordOrganized(-action.organizedAmount, video = true)
                     }
                     undoableStages.remove(action)
                     restoreVideoGroupUris = action.groupUris
@@ -2051,8 +2060,10 @@ private fun HomeScreen(
 
 @Composable
 private fun MoreScreen(
-    organizedCount: Int,
-    organizedToday: Int,
+    photoToday: Int,
+    videoToday: Int,
+    photoTotal: Int,
+    videoTotal: Int,
     deletedCount: Int,
     clearedBytes: Long,
     storage: MediaStorage,
@@ -2110,8 +2121,12 @@ private fun MoreScreen(
                             }
                         }
                         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StatValue(label = "今日已整理", value = organizedToday.toString(), modifier = Modifier.weight(1f))
-                            StatValue(label = "累计已整理", value = organizedCount.toString(), modifier = Modifier.weight(1f))
+                            StatValue(label = "今日照片", value = "$photoToday 张", modifier = Modifier.weight(1f))
+                            StatValue(label = "今日视频", value = "$videoToday 个", modifier = Modifier.weight(1f))
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            StatValue(label = "累计照片", value = "$photoTotal 张", modifier = Modifier.weight(1f))
+                            StatValue(label = "累计视频", value = "$videoTotal 个", modifier = Modifier.weight(1f))
                         }
                         Box(Modifier.fillMaxWidth().padding(vertical = 16.dp).height(1.dp).background(Mint))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -2712,37 +2727,70 @@ private object StatsStore {
     private const val DELETED_BYTES = "deleted_bytes"
     private const val TODAY_KEY = "organized_today"
     private const val TODAY_DATE_KEY = "organized_today_date"
+    private const val PHOTO_TOTAL = "photo_total"
+    private const val VIDEO_TOTAL = "video_total"
+    private const val PHOTO_TODAY = "photo_today"
+    private const val VIDEO_TODAY = "video_today"
+    private const val SPLIT_MIGRATED = "split_migrated"
 
-    fun organized(context: Context): Int = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(ORGANIZED, 0)
-
-    fun deleted(context: Context): Int = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(DELETED, 0)
-
-    fun deletedBytes(context: Context): Long = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(DELETED_BYTES, 0L)
-
-    fun addOrganized(context: Context, amount: Int) {
+    // 旧版本只记了照片+视频混在一起的数，首次读新字段时把老数据并进照片计数
+    private fun shared(context: Context): SharedPreferences {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(SPLIT_MIGRATED, false)) {
+            val today = LocalDate.now().toString()
+            val legacyToday = if (prefs.getString(TODAY_DATE_KEY, null) == today) prefs.getInt(TODAY_KEY, 0) else 0
+            prefs.edit()
+                .putInt(PHOTO_TOTAL, prefs.getInt(ORGANIZED, 0))
+                .putInt(PHOTO_TODAY, legacyToday)
+                .putBoolean(SPLIT_MIGRATED, true)
+                .apply()
+        }
+        return prefs
+    }
+
+    fun photoTotal(context: Context): Int = shared(context).getInt(PHOTO_TOTAL, 0)
+
+    fun videoTotal(context: Context): Int = shared(context).getInt(VIDEO_TOTAL, 0)
+
+    fun photoToday(context: Context): Int {
+        val prefs = shared(context)
+        return if (prefs.getString(TODAY_DATE_KEY, null) == LocalDate.now().toString()) prefs.getInt(PHOTO_TODAY, 0) else 0
+    }
+
+    fun videoToday(context: Context): Int {
+        val prefs = shared(context)
+        return if (prefs.getString(TODAY_DATE_KEY, null) == LocalDate.now().toString()) prefs.getInt(VIDEO_TODAY, 0) else 0
+    }
+
+    fun deleted(context: Context): Int = shared(context).getInt(DELETED, 0)
+
+    fun deletedBytes(context: Context): Long = shared(context).getLong(DELETED_BYTES, 0L)
+
+    fun addOrganized(context: Context, amount: Int, video: Boolean = false) {
+        if (amount == 0) return
+        val prefs = shared(context)
         val today = LocalDate.now().toString()
-        val todayCount = if (prefs.getString(TODAY_DATE_KEY, null) == today) prefs.getInt(TODAY_KEY, 0) else 0
+        val sameDay = prefs.getString(TODAY_DATE_KEY, null) == today
+        fun todayCount(key: String): Int = if (sameDay) prefs.getInt(key, 0) else 0
+        val totalKey = if (video) VIDEO_TOTAL else PHOTO_TOTAL
+        val todayKey = if (video) VIDEO_TODAY else PHOTO_TODAY
         prefs.edit()
+            .putInt(totalKey, (prefs.getInt(totalKey, 0) + amount).coerceAtLeast(0))
+            .putInt(todayKey, (todayCount(todayKey) + amount).coerceAtLeast(0))
             .putInt(ORGANIZED, (prefs.getInt(ORGANIZED, 0) + amount).coerceAtLeast(0))
-            .putInt(TODAY_KEY, (todayCount + amount).coerceAtLeast(0))
+            .putInt(TODAY_KEY, (todayCount(TODAY_KEY) + amount).coerceAtLeast(0))
             .putString(TODAY_DATE_KEY, today)
             .apply()
     }
 
-    fun organizedToday(context: Context): Int {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        return if (prefs.getString(TODAY_DATE_KEY, null) == LocalDate.now().toString()) prefs.getInt(TODAY_KEY, 0) else 0
-    }
-
     fun addDeleted(context: Context, amount: Int) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = shared(context)
         prefs.edit().putInt(DELETED, prefs.getInt(DELETED, 0) + amount).apply()
     }
 
     fun addDeletedBytes(context: Context, amount: Long) {
         if (amount <= 0L) return
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = shared(context)
         prefs.edit().putLong(DELETED_BYTES, prefs.getLong(DELETED_BYTES, 0L) + amount).apply()
     }
 }
@@ -3202,8 +3250,12 @@ private fun GroupDonePanel(
     onNextGroup: () -> Unit,
     onViewTrash: () -> Unit,
     onExitOverview: () -> Unit,
-    organizedTodayCount: Int = 0,
 ) {
+    val context = LocalContext.current
+    val photoToday = StatsStore.photoToday(context)
+    val videoToday = StatsStore.videoToday(context)
+    val photoTotal = StatsStore.photoTotal(context)
+    val videoTotal = StatsStore.videoTotal(context)
     Box(
         Modifier.fillMaxSize().background(Paper),
         contentAlignment = Alignment.Center,
@@ -3232,11 +3284,17 @@ private fun GroupDonePanel(
                 modifier = Modifier.padding(top = 6.dp),
             )
             Text(
-                "今天已整理 $organizedTodayCount 张",
+                "今天 $photoToday 张照片 · $videoToday 个视频",
                 color = Moss,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(top = 10.dp),
+            )
+            Text(
+                "累计 $photoTotal 张照片 · $videoTotal 个视频",
+                color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp),
             )
             NextGroupButton(
                 label = "下一组",
@@ -3456,7 +3514,6 @@ private fun PhotoViewerScreen(
                     onNextGroup = { loadNextGroup() },
                     onViewTrash = { finishGroup(onOpenTrash) },
                     onExitOverview = { finishGroup(onExitOverview) },
-                    organizedTodayCount = StatsStore.organizedToday(context),
                 )
             } else {
                 val pagePhoto = items[page]
@@ -4159,7 +4216,6 @@ private fun OrganizePhotosScreen(
             onTrash = onTrash,
             onExitGame = { onGameModeChange(false) },
             onGroupChanged = onGroupChanged,
-            organizedTodayCount = StatsStore.organizedToday(context),
             onQuickNote = onQuickNote,
             onHome = { onBack() },
         )
@@ -4398,7 +4454,6 @@ private fun PhotoDeleteGameScreen(
     onTrash: (List<PhotoItem>) -> Unit,
     onExitGame: () -> Unit,
     onGroupChanged: (List<PhotoItem>) -> Unit,
-    organizedTodayCount: Int,
     onQuickNote: () -> Unit,
     onHome: () -> Unit,
 ) {
@@ -4628,7 +4683,7 @@ BackHandler(onBack = onBack)
                         modifier = Modifier.padding(top = 14.dp),
                     )
                     Text(
-                        "今天已整理 $organizedTodayCount 张",
+                        "今天 ${StatsStore.photoToday(context)} 张照片 · ${StatsStore.videoToday(context)} 个视频",
                         color = Muted,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(top = 6.dp),
@@ -5988,7 +6043,6 @@ private fun VideoReviewScreen(
                     onNextGroup = { closeAndApplyVideos(); onNextGroup() },
                     onViewTrash = { closeAndApplyVideos(); onTrash() },
                     onExitOverview = { closeAndApplyVideos(); onExitOverview() },
-                    organizedTodayCount = StatsStore.organizedToday(context),
                 )
             }
         }
