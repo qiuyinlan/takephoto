@@ -66,6 +66,14 @@ curl -s https://api.github.com/repos/qiuyinlan/takephoto/releases/tags/v0.11.26 
   | grep -E 'browser_download_url|"name"'
 ```
 
+## 2026-12-07 教训（v0.11.49 连挂一次）
+
+- `gh run watch --exit-status` 偶发 502 时**会以退出码 0 提前结束**，不能当成功。
+  判定只看 `gh run view <id> --json conclusion -q .conclusion` 是否为 `success`。
+- 编译失败先读 `gh run view <id> --log-failed`，本次原因：新代码用了 `SharedPreferences` 但文件没 import。
+- 版本没真正发出去（Release 没生成）时，可以删 tag 重打同一版本号：
+  `git tag -d vX && git push --delete origin vX` → 修好 → 重新 `git tag vX && git push origin vX`。
+
 ## 发版前检查清单
 
 - [ ] `versionCode` 已 +1，`versionName` 与 tag 一致
