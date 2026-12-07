@@ -1403,7 +1403,6 @@ private fun AlbumCameraApp() {
             onKeep = { video, group ->
                 videoSessionGroupUris = group.map { it.uri.toString() }
                 undoableStages.add(UndoableStage.Video(video, if (markVideoReviewed(video)) 1 else 0, AppScreen.VIDEOS, staged = false, groupUris = group.map { it.uri.toString() }, previewUri = video.uri.toString()))
-                showActionFeedback(context, "已保留，继续下一条")
             },
             onMove = { video, target ->
                 val targetFolder = mediaStoreTarget(target)
