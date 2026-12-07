@@ -2870,17 +2870,33 @@ private object StatsStore {
     private const val SPLIT_MIGRATED = "split_migrated"
     private const val DAY_TOTAL_PREFIX = "day_total_"
     private const val DAY_PHOTO_PREFIX = "day_photo_"
+    private const val DAY_SYNCED = "day_synced_v2"
 
     // 旧版本只记了照片+视频混在一起的数，首次读新字段时把老数据并进照片计数
     private fun shared(context: Context): SharedPreferences {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val today = LocalDate.now().toString()
+        val sameDay = prefs.getString(TODAY_DATE_KEY, null) == today
         if (!prefs.getBoolean(SPLIT_MIGRATED, false)) {
-            val today = LocalDate.now().toString()
-            val legacyToday = if (prefs.getString(TODAY_DATE_KEY, null) == today) prefs.getInt(TODAY_KEY, 0) else 0
+            val legacyToday = if (sameDay) prefs.getInt(TODAY_KEY, 0) else 0
             prefs.edit()
                 .putInt(PHOTO_TOTAL, prefs.getInt(ORGANIZED, 0))
                 .putInt(PHOTO_TODAY, legacyToday)
                 .putBoolean(SPLIT_MIGRATED, true)
+                .apply()
+        }
+        // 日历的按天计数从 v0.11.50 才开始写，首次升级时把今天已有的统计补进当天格子，保证和上面卡片一致
+        if (!prefs.getBoolean(DAY_SYNCED, false)) {
+            val statsPhoto = if (sameDay) prefs.getInt(PHOTO_TODAY, 0) else 0
+            val statsVideo = if (sameDay) prefs.getInt(VIDEO_TODAY, 0) else 0
+            val dayTotalKey = DAY_TOTAL_PREFIX + today
+            val dayPhotoKey = DAY_PHOTO_PREFIX + today
+            val dayTotal = prefs.getInt(dayTotalKey, 0)
+            val dayPhoto = prefs.getInt(dayPhotoKey, 0)
+            prefs.edit()
+                .putInt(dayTotalKey, maxOf(dayTotal, statsPhoto + statsVideo))
+                .putInt(dayPhotoKey, maxOf(dayPhoto, statsPhoto))
+                .putBoolean(DAY_SYNCED, true)
                 .apply()
         }
         return prefs
@@ -2926,16 +2942,27 @@ private object StatsStore {
     }
 
     // 每天整理的媒体总数（照片 + 视频），用于日历热力图
-    fun dailyTotals(context: Context): Map<LocalDate, Int> = daily(context, DAY_TOTAL_PREFIX)
+    fun dailyTotals(context: Context): Map<LocalDate, Int> {
+        val result = daily(context, DAY_TOTAL_PREFIX).toMutableMap()
+        val today = LocalDate.now()
+        // 今天的格子直接取统计卡片的口径，保证两边永远一致
+        result[today] = photoToday(context) + videoToday(context)
+        return result
+    }
 
     // 每天整理的视频个数 = 总数 - 照片数
     fun dailyVideoCounts(context: Context): Map<LocalDate, Int> {
-        val totals = daily(context, DAY_TOTAL_PREFIX)
-        val photos = daily(context, DAY_PHOTO_PREFIX)
+        val totals = dailyTotals(context)
+        val photos = dailyPhotoCounts(context)
         return totals.mapValues { (date, total) -> (total - (photos[date] ?: 0)).coerceAtLeast(0) }
     }
 
-    fun dailyPhotoCounts(context: Context): Map<LocalDate, Int> = daily(context, DAY_PHOTO_PREFIX)
+    fun dailyPhotoCounts(context: Context): Map<LocalDate, Int> {
+        val result = daily(context, DAY_PHOTO_PREFIX).toMutableMap()
+        val today = LocalDate.now()
+        result[today] = photoToday(context)
+        return result
+    }
 
     private fun daily(context: Context, prefix: String): Map<LocalDate, Int> {
         val result = mutableMapOf<LocalDate, Int>()
