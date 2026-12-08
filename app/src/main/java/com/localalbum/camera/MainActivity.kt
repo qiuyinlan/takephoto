@@ -458,6 +458,8 @@ private fun AlbumCameraApp() {
     var organizedPhotoTotal by remember { mutableStateOf(StatsStore.photoTotal(context)) }
     var organizedVideoTotal by remember { mutableStateOf(StatsStore.videoTotal(context)) }
     var deletedCount by remember { mutableStateOf(StatsStore.deleted(context)) }
+    var deletedPhotoCount by remember { mutableStateOf(StatsStore.deletedPhoto(context)) }
+    var deletedVideoCount by remember { mutableStateOf(StatsStore.deletedVideo(context)) }
     var clearedBytes by remember { mutableStateOf(StatsStore.deletedBytes(context)) }
     var reviewedPhotoKeys by remember { mutableStateOf(ReviewedStore.photos(context)) }
     var reviewedVideoKeys by remember { mutableStateOf(ReviewedStore.videos(context)) }
@@ -615,10 +617,11 @@ private fun AlbumCameraApp() {
             }
         }
     }
-    fun recordDeleted(amount: Int, bytes: Long = 0L) {
+    fun recordDeleted(amount: Int, bytes: Long = 0L, video: Boolean = false) {
         if (amount > 0) {
-            StatsStore.addDeleted(context, amount)
+            StatsStore.addDeleted(context, amount, video)
             deletedCount += amount
+            if (video) deletedVideoCount += amount else deletedPhotoCount += amount
         }
         if (bytes > 0L) {
             StatsStore.addDeletedBytes(context, bytes)
@@ -724,7 +727,7 @@ private fun AlbumCameraApp() {
             undoableStages.removeAll { action -> action is UndoableStage.Video && action.item.uri in deletedUris }
             videos = videos.filterNot { item -> pendingVideoDelete.any { it.uri == item.uri } }
             videoTrash = videoTrash.filterNot { item -> pendingVideoDelete.any { it.uri == item.uri } }
-            recordDeleted(pendingVideoDelete.size, pendingVideoDelete.sumOf { it.sizeBytes })
+            recordDeleted(pendingVideoDelete.size, pendingVideoDelete.sumOf { it.sizeBytes }, video = true)
             Toast.makeText(context, "视频已删除", Toast.LENGTH_SHORT).show()
         }
         pendingVideoDelete = emptyList()
@@ -1147,6 +1150,8 @@ private fun AlbumCameraApp() {
             photoTotal = organizedPhotoTotal,
             videoTotal = organizedVideoTotal,
             deletedCount = deletedCount,
+            deletedPhoto = deletedPhotoCount,
+            deletedVideo = deletedVideoCount,
             clearedBytes = clearedBytes,
             storage = mediaStorage,
             onHome = { screen = AppScreen.HOME },
@@ -1516,7 +1521,7 @@ private fun AlbumCameraApp() {
                     undoableStages.removeAll { action -> action is UndoableStage.Video && action.item.uri in removedUris }
                     videos = videos.filterNot { item -> removed.any { it.uri == item.uri } }
                     videoTrash = videoTrash.filterNot { item -> removed.any { it.uri == item.uri } }
-                    recordDeleted(removed.size, removed.sumOf { it.sizeBytes })
+                    recordDeleted(removed.size, removed.sumOf { it.sizeBytes }, video = true)
                     if (removed.size < deleted.size) Toast.makeText(context, "部分视频删除失败，仍保留在暂存区", Toast.LENGTH_LONG).show()
                 }
             },
@@ -2081,6 +2086,8 @@ private fun MoreScreen(
     photoTotal: Int,
     videoTotal: Int,
     deletedCount: Int,
+    deletedPhoto: Int,
+    deletedVideo: Int,
     clearedBytes: Long,
     storage: MediaStorage,
     onHome: () -> Unit,
@@ -2147,12 +2154,22 @@ private fun MoreScreen(
                         Box(Modifier.fillMaxWidth().padding(vertical = 16.dp).height(1.dp).background(Mint))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             Column(Modifier.weight(1f)) {
-                                Text("已删除", style = MaterialTheme.typography.labelMedium, color = Muted)
-                                Text(deletedCount.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.padding(top = 3.dp))
+                                Text("已删除照片", style = MaterialTheme.typography.labelMedium, color = Muted)
+                                Text("$deletedPhoto 张", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.padding(top = 3.dp))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text("已删除视频", style = MaterialTheme.typography.labelMedium, color = Muted)
+                                Text("$deletedVideo 个", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.padding(top = 3.dp))
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text("共删除", style = MaterialTheme.typography.labelMedium, color = Muted)
+                                Text("$deletedCount 个", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.padding(top = 3.dp))
                             }
                             Column(Modifier.weight(1f)) {
                                 Text("已清理空间", style = MaterialTheme.typography.labelMedium, color = Muted)
-                                Text(formatBytes(clearedBytes), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Moss, modifier = Modifier.padding(top = 3.dp))
+                                Text(formatBytes(clearedBytes), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Moss, modifier = Modifier.padding(top = 3.dp))
                             }
                         }
                     }
@@ -2872,6 +2889,9 @@ private object StatsStore {
     private const val PREFS = "organize_stats"
     private const val ORGANIZED = "organized_count"
     private const val DELETED = "deleted_count"
+    private const val DELETED_PHOTO = "deleted_photo"
+    private const val DELETED_VIDEO = "deleted_video"
+    private const val DELETED_SPLIT_MIGRATED = "deleted_split_migrated"
     private const val DELETED_BYTES = "deleted_bytes"
     private const val TODAY_KEY = "organized_today"
     private const val TODAY_DATE_KEY = "organized_today_date"
@@ -2895,6 +2915,14 @@ private object StatsStore {
                 .putInt(PHOTO_TOTAL, prefs.getInt(ORGANIZED, 0))
                 .putInt(PHOTO_TODAY, legacyToday)
                 .putBoolean(SPLIT_MIGRATED, true)
+                .apply()
+        }
+        // 旧版删除数没分照片/视频，首次升级时整体归到照片，视频从 0 开始
+        if (!prefs.getBoolean(DELETED_SPLIT_MIGRATED, false)) {
+            prefs.edit()
+                .putInt(DELETED_PHOTO, prefs.getInt(DELETED, 0))
+                .putInt(DELETED_VIDEO, 0)
+                .putBoolean(DELETED_SPLIT_MIGRATED, true)
                 .apply()
         }
         // 日历的按天计数从 v0.11.50 才开始写，首次升级时把今天已有的统计补进当天格子，保证和上面卡片一致
@@ -2929,6 +2957,10 @@ private object StatsStore {
     }
 
     fun deleted(context: Context): Int = shared(context).getInt(DELETED, 0)
+
+    fun deletedPhoto(context: Context): Int = shared(context).getInt(DELETED_PHOTO, 0)
+
+    fun deletedVideo(context: Context): Int = shared(context).getInt(DELETED_VIDEO, 0)
 
     fun deletedBytes(context: Context): Long = shared(context).getLong(DELETED_BYTES, 0L)
 
@@ -2987,9 +3019,14 @@ private object StatsStore {
         return result
     }
 
-    fun addDeleted(context: Context, amount: Int) {
+    fun addDeleted(context: Context, amount: Int, video: Boolean = false) {
+        if (amount <= 0) return
         val prefs = shared(context)
-        prefs.edit().putInt(DELETED, prefs.getInt(DELETED, 0) + amount).apply()
+        val typeKey = if (video) DELETED_VIDEO else DELETED_PHOTO
+        prefs.edit()
+            .putInt(DELETED, (prefs.getInt(DELETED, 0) + amount).coerceAtLeast(0))
+            .putInt(typeKey, (prefs.getInt(typeKey, 0) + amount).coerceAtLeast(0))
+            .apply()
     }
 
     fun addDeletedBytes(context: Context, amount: Long) {
