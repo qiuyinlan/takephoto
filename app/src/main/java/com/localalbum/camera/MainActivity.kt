@@ -3410,9 +3410,25 @@ private fun PhotoPreviewScreen(
 }
 
 private const val PHOTO_VIEWER_PREFS = "photo_viewer_settings"
-private const val KEY_DOUBLE_TAP_KEEPS = "double_tap_keeps"
+private const val KEY_DOUBLE_TAP_KEEPS = "double_tap_keeps" // 旧版布尔值，仅用于迁移
+private const val KEY_VIEWER_MODE = "viewer_mode"
+private const val VIEWER_MODE_KEEP = "keep"
+private const val VIEWER_MODE_DELETE = "delete"
+private const val VIEWER_MODE_BROWSE = "browse"
 private const val KEY_SHOW_FLOATING_BUTTONS = "show_floating_buttons"
 private const val KEY_FLOATING_ON_LEFT = "floating_on_left"
+
+private fun readViewerMode(prefs: SharedPreferences): String {
+    prefs.getString(KEY_VIEWER_MODE, null)?.let { return it }
+    return if (prefs.getBoolean(KEY_DOUBLE_TAP_KEEPS, true)) VIEWER_MODE_KEEP else VIEWER_MODE_DELETE
+}
+
+private fun saveViewerMode(prefs: SharedPreferences, mode: String) {
+    prefs.edit()
+        .putString(KEY_VIEWER_MODE, mode)
+        .putBoolean(KEY_DOUBLE_TAP_KEEPS, mode == VIEWER_MODE_KEEP)
+        .apply()
+}
 
 private const val ORGANIZE_PREFS = "organize_settings"
 private const val KEY_PHOTO_GROUP_SIZE = "photo_group_size"
@@ -3559,7 +3575,12 @@ private fun PhotoViewerScreen(
     val latestOnMove = rememberUpdatedState(onMove)
 
     val viewerPrefs = remember(context) { context.getSharedPreferences(PHOTO_VIEWER_PREFS, Context.MODE_PRIVATE) }
-    var doubleTapKeeps by remember { mutableStateOf(viewerPrefs.getBoolean(KEY_DOUBLE_TAP_KEEPS, true)) }
+    var viewerMode by remember { mutableStateOf(readViewerMode(viewerPrefs)) }
+    val doubleTapKeeps = viewerMode == VIEWER_MODE_KEEP
+    fun setViewerMode(mode: String) {
+        viewerMode = mode
+        saveViewerMode(viewerPrefs, mode)
+    }
     var settingsOpen by remember { mutableStateOf(false) }
     var keptUris by remember { mutableStateOf(setOf<String>()) }
     var deletedUris by remember { mutableStateOf(setOf<String>()) }
@@ -3679,9 +3700,10 @@ private fun PhotoViewerScreen(
         }
         if (previousPage == null || previousPage == page) return@LaunchedEffect
         val previousPhoto = items.getOrNull(previousPage) ?: return@LaunchedEffect
+        if (viewerMode == VIEWER_MODE_BROWSE) return@LaunchedEffect
         val key = previousPhoto.uri.toString()
         if (key in keptUris || key in deletedUris) return@LaunchedEffect
-        decidePhoto(previousPhoto, keep = !doubleTapKeeps)
+        decidePhoto(previousPhoto, keep = viewerMode == VIEWER_MODE_DELETE)
     }
     // 下一组：在同一个大屏里直接换成下一组的第一张，不退回总览
     fun loadNextGroup() {
@@ -3725,7 +3747,12 @@ private fun PhotoViewerScreen(
                     pagePhoto,
                     onLongPress = { expandedImage = !expandedImage },
                     onTap = { if (autoPlaying) autoPlaying = false },
-                    onDoubleTap = { toggleDecision(pagePhoto); goNextPage() },
+                    onDoubleTap = {
+                        if (viewerMode != VIEWER_MODE_BROWSE) {
+                            toggleDecision(pagePhoto)
+                            goNextPage()
+                        }
+                    },
                 )
             }
         }
@@ -3743,7 +3770,11 @@ private fun PhotoViewerScreen(
                 Column(Modifier.weight(1f)) {
                     Text(if (onDonePage) "整理完成" else "${pagerState.currentPage + 1} / ${items.size}", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (onDonePage) "本组照片已全部处理" else if (doubleTapKeeps) "双击保留·跳下一张 · 上下滑删除" else "双击删除·跳下一张 · 上下滑保留",
+                        if (onDonePage) "本组照片已全部处理" else when (viewerMode) {
+                            VIEWER_MODE_KEEP -> "双击保留·跳下一张 · 上下滑删除"
+                            VIEWER_MODE_DELETE -> "双击删除·跳下一张 · 上下滑保留"
+                            else -> "上下滑浏览 · 点 ✓ / ✗ 按钮决定"
+                        },
                         color = Color.White.copy(alpha = .72f),
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
@@ -3937,14 +3968,15 @@ private fun PhotoViewerScreen(
                 title = { Text("照片浏览设置") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("双击照片时", style = MaterialTheme.typography.labelLarge, color = Muted)
-                        ViewerSettingRow("保留（上下滑 = 删除）", doubleTapKeeps) {
-                            doubleTapKeeps = true
-                            viewerPrefs.edit().putBoolean(KEY_DOUBLE_TAP_KEEPS, true).apply()
+                        Text("整理方式", style = MaterialTheme.typography.labelLarge, color = Muted)
+                        ViewerSettingRow("双击保留 · 上下滑删除", viewerMode == VIEWER_MODE_KEEP) {
+                            setViewerMode(VIEWER_MODE_KEEP)
                         }
-                        ViewerSettingRow("删除（上下滑 = 保留）", !doubleTapKeeps) {
-                            doubleTapKeeps = false
-                            viewerPrefs.edit().putBoolean(KEY_DOUBLE_TAP_KEEPS, false).apply()
+                        ViewerSettingRow("双击删除 · 上下滑保留", viewerMode == VIEWER_MODE_DELETE) {
+                            setViewerMode(VIEWER_MODE_DELETE)
+                        }
+                        ViewerSettingRow("上下滑单纯浏览（不删除不保留）", viewerMode == VIEWER_MODE_BROWSE) {
+                            setViewerMode(VIEWER_MODE_BROWSE)
                         }
                         Spacer(Modifier.height(6.dp))
                         Text("悬浮按钮", style = MaterialTheme.typography.labelLarge, color = Muted)
@@ -5649,7 +5681,12 @@ private fun VideoReviewScreen(
     var lastTapAt by remember { mutableStateOf(0L) }
     var pendingTapJob by remember { mutableStateOf<Job?>(null) }
     val viewerPrefs = remember(context) { context.getSharedPreferences(PHOTO_VIEWER_PREFS, Context.MODE_PRIVATE) }
-    var doubleTapKeeps by remember { mutableStateOf(viewerPrefs.getBoolean(KEY_DOUBLE_TAP_KEEPS, true)) }
+    var viewerMode by remember { mutableStateOf(readViewerMode(viewerPrefs)) }
+    val doubleTapKeeps = viewerMode == VIEWER_MODE_KEEP
+    fun setViewerMode(mode: String) {
+        viewerMode = mode
+        saveViewerMode(viewerPrefs, mode)
+    }
     var settingsOpen by remember { mutableStateOf(false) }
     var showFloatingButtons by remember { mutableStateOf(viewerPrefs.getBoolean(KEY_SHOW_FLOATING_BUTTONS, true)) }
     var floatingOnLeft by remember { mutableStateOf(viewerPrefs.getBoolean(KEY_FLOATING_ON_LEFT, false)) }
@@ -5933,7 +5970,7 @@ private fun VideoReviewScreen(
                                         pendingTapJob?.cancel()
                                         pendingTapJob = null
                                         val video = currentVideo
-                                        if (video != null) {
+                                        if (video != null && viewerMode != VIEWER_MODE_BROWSE) {
                                             toggleVideoDecision(video)
                                             advanceOrDone()
                                         }
@@ -5958,9 +5995,9 @@ private fun VideoReviewScreen(
                                 if (nextIndex in videos.indices) {
                                     val targetVideo = videos[nextIndex]
                                     val leaving = currentVideo
-                                    if (leaving != null) {
+                                    if (leaving != null && viewerMode != VIEWER_MODE_BROWSE) {
                                         val key = leaving.uri.toString()
-                                        if (key !in keptUris && key !in deletedUris) decideVideo(leaving, keep = !doubleTapKeeps)
+                                        if (key !in keptUris && key !in deletedUris) decideVideo(leaving, keep = viewerMode == VIEWER_MODE_DELETE)
                                     }
                                     val finalOffset = if (totalVertical < 0f) -contentHeight else contentHeight
                                     swipeJob?.cancel()
@@ -5972,9 +6009,9 @@ private fun VideoReviewScreen(
                                 } else if (totalVertical < -swipeThreshold) {
                                     // 已经是最后一个，再往前滑 → 本组整理完
                                     val leaving = currentVideo
-                                    if (leaving != null) {
+                                    if (leaving != null && viewerMode != VIEWER_MODE_BROWSE) {
                                         val key = leaving.uri.toString()
-                                        if (key !in keptUris && key !in deletedUris) decideVideo(leaving, keep = !doubleTapKeeps)
+                                        if (key !in keptUris && key !in deletedUris) decideVideo(leaving, keep = viewerMode == VIEWER_MODE_DELETE)
                                     }
                                     swipeJob?.cancel()
                                     swipeScope.launch { swipeOffset.animateTo(0f, tween(180)) }
@@ -6004,7 +6041,11 @@ private fun VideoReviewScreen(
                         Text("整理视频", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text("${currentIndex + 1} / ${videos.size}", color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.labelSmall)
                         Text(
-                            if (doubleTapKeeps) "双击保留·跳下一个 · 上下滑删除" else "双击删除·跳下一个 · 上下滑保留",
+                            when (viewerMode) {
+                                VIEWER_MODE_KEEP -> "双击保留·跳下一个 · 上下滑删除"
+                                VIEWER_MODE_DELETE -> "双击删除·跳下一个 · 上下滑保留"
+                                else -> "上下滑浏览 · 点 ✓ / ✗ 按钮决定"
+                            },
                             color = Color.White.copy(alpha = .62f),
                             style = MaterialTheme.typography.labelSmall,
                         )
@@ -6175,14 +6216,15 @@ private fun VideoReviewScreen(
                     title = { Text("视频浏览设置") },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("双击视频时", style = MaterialTheme.typography.labelLarge, color = Muted)
-                            ViewerSettingRow("保留（上下滑 = 删除）", doubleTapKeeps) {
-                                doubleTapKeeps = true
-                                viewerPrefs.edit().putBoolean(KEY_DOUBLE_TAP_KEEPS, true).apply()
+                            Text("整理方式", style = MaterialTheme.typography.labelLarge, color = Muted)
+                            ViewerSettingRow("双击保留 · 上下滑删除", viewerMode == VIEWER_MODE_KEEP) {
+                                setViewerMode(VIEWER_MODE_KEEP)
                             }
-                            ViewerSettingRow("删除（上下滑 = 保留）", !doubleTapKeeps) {
-                                doubleTapKeeps = false
-                                viewerPrefs.edit().putBoolean(KEY_DOUBLE_TAP_KEEPS, false).apply()
+                            ViewerSettingRow("双击删除 · 上下滑保留", viewerMode == VIEWER_MODE_DELETE) {
+                                setViewerMode(VIEWER_MODE_DELETE)
+                            }
+                            ViewerSettingRow("上下滑单纯浏览（不删除不保留）", viewerMode == VIEWER_MODE_BROWSE) {
+                                setViewerMode(VIEWER_MODE_BROWSE)
                             }
                             Spacer(Modifier.height(6.dp))
                             Text("悬浮按钮", style = MaterialTheme.typography.labelLarge, color = Muted)
