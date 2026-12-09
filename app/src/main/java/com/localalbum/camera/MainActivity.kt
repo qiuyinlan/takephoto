@@ -5483,7 +5483,7 @@ private fun loadVideoThumbnail(context: Context, video: VideoItem): Bitmap? {
 }
 
 @Composable
-private fun VideoThumb(video: VideoItem, selecting: Boolean, selected: Boolean, onClick: () -> Unit) {
+private fun VideoThumb(video: VideoItem, selecting: Boolean, selected: Boolean, kept: Boolean = false, onClick: () -> Unit) {
     val context = LocalContext.current
     val bitmapState = produceState<Bitmap?>(initialValue = null, key1 = video.uri) {
         value = withContext(Dispatchers.IO) { loadVideoThumbnail(context, video) }
@@ -5518,6 +5518,20 @@ private fun VideoThumb(video: VideoItem, selecting: Boolean, selected: Boolean, 
                             tint = Color.White,
                             modifier = Modifier.size(17.dp),
                         )
+                    }
+                }
+            } else if (kept) {
+                Surface(
+                    color = Moss.copy(alpha = .92f),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                        Text("已保留", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 3.dp))
                     }
                 }
             }
@@ -5558,6 +5572,8 @@ private fun VideoOrganizerScreen(
     val restoredVideos = sourceVideos.orderedByUris(initialGroupUris) { it.uri }
     var visibleVideos by remember { mutableStateOf(if (initialGroupUris != null) restoredVideos else sourceVideos.shuffled().take(countText.toIntOrNull()?.coerceIn(1, 500) ?: 20)) }
     var processedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+    // 本次会话里已保留的视频：留在总览网格里（带“已保留”角标），但不再参与大图整理
+    var keptUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var restoredGroupPending by remember { mutableStateOf(initialGroupUris != null) }
     var viewerUri by remember { mutableStateOf<Uri?>(null) }
     var viewerSession by remember { mutableStateOf(0) }
@@ -5566,6 +5582,7 @@ private fun VideoOrganizerScreen(
         if (restoreVersion == 0 || initialGroupUris == null) return@LaunchedEffect
         visibleVideos = restoredVideos
         processedUris = processedUris - restoredVideos.map { it.uri }.toSet()
+        keptUris = keptUris - restoredVideos.map { it.uri }.toSet()
     }
     LaunchedEffect(restoreViewerUri, visibleVideos) {
         val uri = restoreViewerUri ?: return@LaunchedEffect
@@ -5582,6 +5599,7 @@ private fun VideoOrganizerScreen(
             else -> available.filter { video -> selectedMonth == null || (video.dateMillis > 0 && SimpleDateFormat(MONTH_FORMAT, Locale.CHINA).format(Date(video.dateMillis)) == selectedMonth) }
         }
         visibleVideos = next
+        keptUris = emptySet()
         // 下一组直接进大屏预览（第一个视频），不回总览
         viewerSession++
         viewerUri = next.firstOrNull()?.uri
@@ -5604,15 +5622,24 @@ private fun VideoOrganizerScreen(
             MODE_ALL -> available
             else -> available.filter { video -> selectedMonth == null || (video.dateMillis > 0 && SimpleDateFormat(MONTH_FORMAT, Locale.CHINA).format(Date(video.dateMillis)) == selectedMonth) }
         }
+        keptUris = emptySet()
     }
     val remainingCount = sourceVideos.count { it.uri !in processedUris }
     BackHandler(onBack = onBack)
     val selectedViewerUri = viewerUri
+    val reviewingKeptVideo = selectedViewerUri != null && visibleVideos.any { it.uri == selectedViewerUri && it.uri in keptUris }
+    val reviewVideos = when {
+        selectedViewerUri == null -> emptyList()
+        // 点已保留的视频：只读预览，不把整批已保留的再拉回来参与决策
+        reviewingKeptVideo -> visibleVideos.filter { it.uri == selectedViewerUri }
+        else -> visibleVideos.filterNot { it.uri in keptUris }
+    }
     if (selectedViewerUri != null) {
         key(viewerSession) {
         VideoReviewScreen(
-            videos = visibleVideos,
+            videos = reviewVideos,
             initialUri = selectedViewerUri,
+            previewOnly = reviewingKeptVideo,
             categories = categories,
             stagedCount = stagedCount,
             canUndo = canUndo,
@@ -5623,6 +5650,7 @@ private fun VideoOrganizerScreen(
                 val currentIndex = visibleVideos.indexOfFirst { it.uri == video.uri }
                 val nextVideo = visibleVideos.getOrNull(currentIndex + 1)
                 processedUris = processedUris + video.uri
+                keptUris = keptUris - video.uri
                 visibleVideos = visibleVideos.filterNot { it.uri == video.uri }
                 onStageDelete(video, group)
                 viewerUri = nextVideo?.uri
@@ -5631,9 +5659,11 @@ private fun VideoOrganizerScreen(
                 val group = visibleVideos
                 val currentIndex = visibleVideos.indexOfFirst { it.uri == video.uri }
                 val nextVideo = visibleVideos.getOrNull(currentIndex + 1)
+                val firstKeep = video.uri !in processedUris
                 processedUris = processedUris + video.uri
-                visibleVideos = visibleVideos.filterNot { it.uri == video.uri }
-                onKeep(video, group)
+                if (firstKeep) onKeep(video, group)
+                // 保留后不从总览网格移除，退出大图后还能看到刚保留的视频
+                keptUris = keptUris + video.uri
                 viewerUri = nextVideo?.uri
             },
             onMove = { video, target ->
@@ -5642,6 +5672,7 @@ private fun VideoOrganizerScreen(
                     val currentIndex = visibleVideos.indexOfFirst { it.uri == video.uri }
                     val nextVideo = visibleVideos.getOrNull(currentIndex + 1)
                     processedUris = processedUris + video.uri
+                    keptUris = keptUris - video.uri
                     visibleVideos = visibleVideos.filterNot { it.uri == video.uri }
                     viewerUri = nextVideo?.uri
                 }
@@ -5695,7 +5726,9 @@ private fun VideoOrganizerScreen(
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (selecting) "已选 ${selectedUris.size} 个" else "共 ${visibleVideos.size} 个，点击视频预览",
+                    if (selecting) "已选 ${selectedUris.size} 个"
+                    else if (keptUris.isEmpty()) "共 ${visibleVideos.size} 个，点击视频预览"
+                    else "共 ${visibleVideos.size} 个 · 已保留 ${keptUris.size} 个",
                     style = MaterialTheme.typography.bodySmall,
                     color = Muted,
                     modifier = Modifier.weight(1f),
@@ -5708,6 +5741,7 @@ private fun VideoOrganizerScreen(
                         } else {
                             val group = visibleVideos
                             processedUris = processedUris + staged.map { it.uri }
+                            keptUris = keptUris - selectedUris
                             visibleVideos = visibleVideos.filterNot { it.uri in selectedUris }
                             selectedUris = emptySet()
                             selecting = false
@@ -5722,7 +5756,7 @@ private fun VideoOrganizerScreen(
                 if (mode == MODE_RANDOM) {
                     NextGroupButton(
                         label = if (remainingCount > 0) "下一组" else "本轮已完成",
-                        onClick = { visibleVideos = sourceVideos.filterNot { it.uri in processedUris }.shuffled().take(count) },
+                        onClick = { visibleVideos = sourceVideos.filterNot { it.uri in processedUris }.shuffled().take(count); keptUris = emptySet() },
                         enabled = remainingCount > 0,
                         modifier = Modifier.width(142.dp),
                     )
@@ -5762,7 +5796,7 @@ private fun VideoOrganizerScreen(
             } else {
                 LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(visibleVideos, key = { it.uri.toString() }) { video ->
-                        VideoThumb(video, selecting = selecting, selected = video.uri in selectedUris) {
+                        VideoThumb(video, selecting = selecting, selected = video.uri in selectedUris, kept = video.uri in keptUris && !selecting) {
                             if (selecting) {
                                 selectedUris = if (video.uri in selectedUris) selectedUris - video.uri else selectedUris + video.uri
                             } else {
@@ -5792,6 +5826,7 @@ private fun VideoReviewScreen(
     onNextGroup: () -> Unit = {},
     onExitOverview: () -> Unit = {},
     onQuickNote: () -> Unit = {},
+    previewOnly: Boolean = false,
 ) {
     val quickNote: () -> Unit = onQuickNote
     val context = LocalContext.current
@@ -5836,6 +5871,7 @@ private fun VideoReviewScreen(
 
     // 和照片浏览一致：决定先记在本地，退出时统一生效，随时能改
     fun decideVideo(video: VideoItem, keep: Boolean) {
+        if (previewOnly) return
         val key = video.uri.toString()
         if (keep) {
             deletedUris = deletedUris - key
@@ -5997,6 +6033,7 @@ private fun VideoReviewScreen(
             swipeOffset.snapTo(0f)
         }
         fun advanceOrDone() {
+            if (previewOnly) return
             val nextVideo = videos.getOrNull(currentIndex + 1)
             if (nextVideo != null) swipeScope.launch { slideToVideo(nextVideo) { } } else showDone = true
         }
@@ -6096,7 +6133,7 @@ private fun VideoReviewScreen(
                                         pendingTapJob?.cancel()
                                         pendingTapJob = null
                                         val video = currentVideo
-                                        if (video != null) {
+                                        if (video != null && !previewOnly) {
                                             toggleVideoDecision(video)
                                             advanceOrDone()
                                         }
@@ -6141,7 +6178,7 @@ private fun VideoReviewScreen(
                                     }
                                     swipeJob?.cancel()
                                     swipeScope.launch { swipeOffset.animateTo(0f, tween(180)) }
-                                    showDone = true
+                                    if (!previewOnly) showDone = true
                                 } else if (kotlin.math.abs(totalVertical) > viewConfiguration.touchSlop) {
                                     swipeJob?.cancel()
                                     swipeScope.launch { swipeOffset.animateTo(0f, tween(180)) }
@@ -6164,10 +6201,11 @@ private fun VideoReviewScreen(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { closeAndApplyVideos() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White) }
                     Column(Modifier.weight(1f)) {
-                        Text("整理视频", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(if (previewOnly) "视频预览" else "整理视频", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text("${currentIndex + 1} / ${videos.size}", color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.labelSmall)
                         Text(
-                            when (viewerMode) {
+                            if (previewOnly) "预览模式 · 返回回到总览"
+                            else when (viewerMode) {
                                 VIEWER_MODE_KEEP -> "双击保留·跳下一个 · 上下滑删除"
                                 VIEWER_MODE_DELETE -> "双击删除·跳下一个 · 上下滑保留"
                                 VIEWER_MODE_KEEP_BROWSE -> "双击保留·跳下一个 · 上下滑只浏览"
@@ -6180,23 +6218,25 @@ private fun VideoReviewScreen(
                     IconButton(onClick = { currentVideo?.let { shareVideo(context, it) } }, enabled = currentVideo != null) {
                         Icon(Icons.Filled.Share, "分享视频", tint = Color.White)
                     }
-                    IconButton(onClick = { settingsOpen = true }) {
-                        Icon(Icons.Filled.Settings, "浏览设置", tint = Color.White)
-                    }
-                    IconButton(
-                        onClick = { if (!undoVideoDecision()) onUndo() },
-                        enabled = decisionStack.isNotEmpty() || canUndo,
-                    ) {
-                        Icon(
-                            Icons.Filled.Undo,
-                            "撤回上一步",
-                            tint = if (decisionStack.isNotEmpty() || canUndo) Color.White else Color.White.copy(alpha = .35f),
-                        )
-                    }
-                    IconButton(onClick = { closeAndApplyVideos(); onTrash() }) {
-                        Box {
-                            Icon(Icons.Filled.DeleteOutline, "视频删除暂存区", tint = Color.White)
-                            if (stagedCount + deletedUris.size > 0) CountBadge(stagedCount + deletedUris.size, Modifier.align(Alignment.TopEnd))
+                    if (!previewOnly) {
+                        IconButton(onClick = { settingsOpen = true }) {
+                            Icon(Icons.Filled.Settings, "浏览设置", tint = Color.White)
+                        }
+                        IconButton(
+                            onClick = { if (!undoVideoDecision()) onUndo() },
+                            enabled = decisionStack.isNotEmpty() || canUndo,
+                        ) {
+                            Icon(
+                                Icons.Filled.Undo,
+                                "撤回上一步",
+                                tint = if (decisionStack.isNotEmpty() || canUndo) Color.White else Color.White.copy(alpha = .35f),
+                            )
+                        }
+                        IconButton(onClick = { closeAndApplyVideos(); onTrash() }) {
+                            Box {
+                                Icon(Icons.Filled.DeleteOutline, "视频删除暂存区", tint = Color.White)
+                                if (stagedCount + deletedUris.size > 0) CountBadge(stagedCount + deletedUris.size, Modifier.align(Alignment.TopEnd))
+                            }
                         }
                     }
                 }
@@ -6230,7 +6270,7 @@ private fun VideoReviewScreen(
                 }
                 Spacer(Modifier.weight(1f))
                 // 悬浮操作键：播放 / 保留(✓) / 删除(✗)，默认显示，可在设置里隐藏 / 换边
-                if (showFloatingButtons) {
+                if (showFloatingButtons && !previewOnly) {
                     Column(
                         Modifier
                             .align(if (floatingOnLeft) Alignment.Start else Alignment.End)
@@ -6287,7 +6327,8 @@ private fun VideoReviewScreen(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                Surface(color = Color(0xFF111111).copy(alpha = .92f), modifier = Modifier.fillMaxWidth()) {
+                if (!previewOnly) {
+                    Surface(color = Color(0xFF111111).copy(alpha = .92f), modifier = Modifier.fillMaxWidth()) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -6316,6 +6357,7 @@ private fun VideoReviewScreen(
                             }
                         }
                     }
+                }
                 }
                 Column(Modifier.fillMaxWidth().background(Color(0xFF111111)).padding(WindowInsets.safeDrawing.asPaddingValues()).padding(horizontal = 14.dp, vertical = 6.dp)) {
                     Text(formatMediaDate(currentVideo.dateMillis), color = Color.White.copy(alpha = .72f), maxLines = 1, style = MaterialTheme.typography.labelSmall, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp))
