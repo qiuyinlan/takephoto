@@ -105,6 +105,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -3730,7 +3731,9 @@ private fun PhotoViewerScreen(
         }
     }
     BackHandler(onBack = {
-        if (pagerState.currentPage >= items.size && items.isNotEmpty()) {
+        if (expandedImage) {
+            expandedImage = false
+        } else if (pagerState.currentPage >= items.size && items.isNotEmpty()) {
             ignoreNextSettle = true
             scope.launch { pagerState.animateScrollToPage(items.lastIndex) }
         } else {
@@ -3795,7 +3798,10 @@ private fun PhotoViewerScreen(
                 ZoomablePhotoPageImage(
                     pagePhoto,
                     onLongPress = { expandedImage = !expandedImage },
-                    onTap = { if (autoPlaying) autoPlaying = false },
+                    onTap = {
+                        if (expandedImage) expandedImage = false
+                        else if (autoPlaying) autoPlaying = false
+                    },
                     onDoubleTap = {
                         toggleDecision(pagePhoto)
                         goNextPage()
@@ -3879,6 +3885,33 @@ private fun PhotoViewerScreen(
                             modifier = Modifier.padding(start = 6.dp),
                         )
                     }
+                }
+            }
+            // 大屏沉浸模式：留一个明确的「退出大屏」按钮，避免只剩长按才能还原
+            if (expandedImage && !onDonePage) {
+                Row(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .zIndex(6f)
+                        .padding(WindowInsets.safeDrawing.asPaddingValues())
+                        .padding(top = 8.dp, end = 12.dp)
+                        .background(Color.Black.copy(alpha = .42f), RoundedCornerShape(50))
+                        .clickable { expandedImage = false }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.FullscreenExit,
+                        contentDescription = "退出大屏",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        "退出大屏",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
                 }
             }
             // 悬浮按钮：默认显示，可在设置里隐藏 / 换边
