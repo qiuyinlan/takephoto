@@ -3365,6 +3365,7 @@ private fun PhotoThumb(
     photo: PhotoItem,
     selected: Boolean = false,
     selectionMode: Boolean = false,
+    kept: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
@@ -3394,6 +3395,20 @@ private fun PhotoThumb(
                         tint = Color.White,
                         modifier = Modifier.size(16.dp),
                     )
+                }
+            }
+        } else if (kept) {
+            Surface(
+                color = Moss.copy(alpha = .92f),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                    Text("已保留", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 3.dp))
                 }
             }
         }
@@ -4446,6 +4461,9 @@ private fun OrganizePhotosScreen(
     var batchPhotos by remember { mutableStateOf(if (initialGroupUris != null) restoredPhotos else if (weeklyMode) sourcePhotos else sourcePhotos.shuffled().take(count)) }
     var visiblePhotos by remember { mutableStateOf(batchPhotos) }
     var processedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+    // 本次会话里已保留的照片：留在总览网格里（带“已保留”角标），但不再进大图决策流
+    var keptUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+    val viewerPhotos = visiblePhotos.filterNot { it.uri in keptUris }
     var restoredGroupPending by remember { mutableStateOf(initialGroupUris != null) }
     var restoredPreviewPending by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -4459,6 +4477,7 @@ private fun OrganizePhotosScreen(
         batchPhotos = restored
         visiblePhotos = restored
         processedUris = processedUris - restoredUris
+        keptUris = keptUris - restoredUris
         if (restorePreviewOpen) {
             restoredPreviewPending = true
         }
@@ -4479,10 +4498,11 @@ private fun OrganizePhotosScreen(
         }
         batchPhotos = nextBatch
         visiblePhotos = nextBatch
+        keptUris = emptySet()
     }
     LaunchedEffect(restoredPreviewPending, restoreViewerUri, visiblePhotos) {
         if (!restoredPreviewPending) return@LaunchedEffect
-        val index = visiblePhotos.indexOfFirst { it.uri.toString() == restoreViewerUri }
+        val index = viewerPhotos.indexOfFirst { it.uri.toString() == restoreViewerUri }
         if (index >= 0) {
             viewerIndex = index
             restoredPreviewPending = false
@@ -4493,7 +4513,7 @@ private fun OrganizePhotosScreen(
     LaunchedEffect(restoreViewerUri, visiblePhotos) {
         if (gameMode) return@LaunchedEffect
         val uri = restoreViewerUri ?: return@LaunchedEffect
-        val index = visiblePhotos.indexOfFirst { it.uri.toString() == uri }
+        val index = viewerPhotos.indexOfFirst { it.uri.toString() == uri }
         if (index >= 0) {
             viewerIndex = index
             onRestoreViewerHandled()
@@ -4630,7 +4650,14 @@ private fun OrganizePhotosScreen(
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (selecting) "已选 ${selected.size} 张" else "共 ${visiblePhotos.size} 张，点击照片查看", style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.weight(1f))
+                Text(
+                    if (selecting) "已选 ${selected.size} 张"
+                    else if (keptUris.isEmpty()) "共 ${visiblePhotos.size} 张，点击照片查看"
+                    else "共 ${visiblePhotos.size} 张 · 已保留 ${keptUris.size} 张",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
+                    modifier = Modifier.weight(1f),
+                )
                 if (selecting) {
                     IconButton(onClick = {
                         if (selected.isEmpty()) {
@@ -4640,6 +4667,7 @@ private fun OrganizePhotosScreen(
                             val staged = visiblePhotos.filter { it.uri in selected }
                             val finishedWeeklyBatch = weeklyMode && staged.size == visiblePhotos.size
                             processedUris = processedUris + staged.map { it.uri }
+                            keptUris = keptUris - selected
                             visiblePhotos = visiblePhotos.filterNot { it.uri in selected }
                             onStageDelete(staged, null, false, group)
                             selected = emptySet()
@@ -4658,6 +4686,7 @@ private fun OrganizePhotosScreen(
                         val nextBatch = sourcePhotos.filterNot { it.uri in processedUris }.shuffled().take(count)
                         batchPhotos = nextBatch
                         visiblePhotos = nextBatch
+                        keptUris = emptySet()
                         selected = emptySet()
                         onGroupPresented(nextBatch.size)
                     },
@@ -4675,10 +4704,17 @@ private fun OrganizePhotosScreen(
             ) {
                 LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), contentPadding = PaddingValues(4.dp)) {
                     items(visiblePhotos, key = { it.uri.toString() }) { photo ->
-                        PhotoThumb(photo, selected = photo.uri in selected, selectionMode = selecting, onBoundsChanged = { rect -> if (rect == null) selectionBounds.remove(photo.uri) else selectionBounds[photo.uri] = rect }, onClick = {
+                        val keptPhoto = photo.uri in keptUris
+                        PhotoThumb(photo, selected = photo.uri in selected, selectionMode = selecting, kept = keptPhoto && !selecting, onBoundsChanged = { rect -> if (rect == null) selectionBounds.remove(photo.uri) else selectionBounds[photo.uri] = rect }, onClick = {
                             if (selecting) selected = if (photo.uri in selected) selected - photo.uri else selected + photo.uri
-                            else viewerIndex = visiblePhotos.indexOfFirst { it.uri == photo.uri }
-                        }, onLongClick = { if (!selecting) viewerIndex = visiblePhotos.indexOfFirst { it.uri == photo.uri } })
+                            else if (keptPhoto) previewIndex = visiblePhotos.indexOfFirst { it.uri == photo.uri }
+                            else viewerIndex = viewerPhotos.indexOfFirst { it.uri == photo.uri }
+                        }, onLongClick = {
+                            if (!selecting) {
+                                if (keptPhoto) previewIndex = visiblePhotos.indexOfFirst { it.uri == photo.uri }
+                                else viewerIndex = viewerPhotos.indexOfFirst { it.uri == photo.uri }
+                            }
+                        })
                     }
                 }
             }
@@ -4693,6 +4729,7 @@ private fun OrganizePhotosScreen(
             } else {
                 batchPhotos = remaining
                 visiblePhotos = remaining
+                keptUris = emptySet()
                 selected = emptySet()
                 onGroupPresented(remaining.size)
                 remaining
@@ -4704,6 +4741,7 @@ private fun OrganizePhotosScreen(
             } else {
                 batchPhotos = nextBatch
                 visiblePhotos = nextBatch
+                keptUris = emptySet()
                 selected = emptySet()
                 onGroupPresented(nextBatch.size)
                 nextBatch
@@ -4712,7 +4750,7 @@ private fun OrganizePhotosScreen(
     }
     viewerIndex?.let { index ->
         PhotoViewerScreen(
-            photos = visiblePhotos,
+            photos = viewerPhotos,
             initialIndex = index,
             categories = categories,
             onClose = { viewerIndex = null },
@@ -4722,13 +4760,16 @@ private fun OrganizePhotosScreen(
             onStageDelete = { photo, previewWasOpen ->
                 val group = visiblePhotos
                 processedUris = processedUris + photo.uri
+                keptUris = keptUris - photo.uri
                 onStageDelete(listOf(photo), photo.uri, previewWasOpen, group)
                 visiblePhotos = visiblePhotos.filterNot { it.uri == photo.uri }
             },
             onKeep = { photo ->
+                val firstKeep = photo.uri !in processedUris
                 processedUris = processedUris + photo.uri
-                onKeepPhoto(photo, visiblePhotos, viewerIndex != null)
-                visiblePhotos = visiblePhotos.filterNot { it.uri == photo.uri }
+                if (firstKeep) onKeepPhoto(photo, visiblePhotos, viewerIndex != null)
+                // 保留后不从总览网格移除，方便退出大图后还能看到刚保留的照片
+                keptUris = keptUris + photo.uri
             },
             onSeen = {},
             onMove = { photo, target ->
