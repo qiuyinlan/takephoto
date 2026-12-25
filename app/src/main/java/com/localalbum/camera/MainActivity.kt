@@ -2201,8 +2201,10 @@ private fun MoreScreen(
 @Composable
 private fun OrganizeCalendarCard() {
     val context = LocalContext.current
-    val totalByDay = remember { StatsStore.dailyTotals(context) }
-    val photoByDay = remember { StatsStore.dailyPhotoCounts(context) }
+    val totalByDay = StatsStore.dailyTotals(context)
+    val photoByDay = StatsStore.dailyPhotoCounts(context)
+    val deletedByDay = StatsStore.dailyDeletedCounts(context)
+    val deletedPhotoByDay = StatsStore.dailyDeletedPhotoCounts(context)
     val today = LocalDate.now()
     var month by remember { mutableStateOf(YearMonth.now()) }
     var selectedDate by remember { mutableStateOf(today) }
@@ -2212,6 +2214,9 @@ private fun OrganizeCalendarCard() {
     val selectedTotal = totalByDay[selectedDate] ?: 0
     val selectedPhoto = photoByDay[selectedDate] ?: 0
     val selectedVideo = (selectedTotal - selectedPhoto).coerceAtLeast(0)
+    val selectedDeleted = deletedByDay[selectedDate] ?: 0
+    val selectedDeletedPhoto = deletedPhotoByDay[selectedDate] ?: 0
+    val selectedDeletedVideo = (selectedDeleted - selectedDeletedPhoto).coerceAtLeast(0)
 
     Surface(color = Color.White, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 16.dp)) {
@@ -2309,6 +2314,15 @@ private fun OrganizeCalendarCard() {
                         color = if (selectedTotal > 0) Ink else Muted,
                         modifier = Modifier.padding(top = 3.dp),
                     )
+                    if (selectedDeleted > 0) {
+                        Text(
+                            "删除 $selectedDeleted 个 · 照片 $selectedDeletedPhoto 张 · 视频 $selectedDeletedVideo 个",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = Ink,
+                            modifier = Modifier.padding(top = 3.dp),
+                        )
+                    }
                 }
             }
             Text(
@@ -2903,6 +2917,8 @@ private object StatsStore {
     private const val SPLIT_MIGRATED = "split_migrated"
     private const val DAY_TOTAL_PREFIX = "day_total_"
     private const val DAY_PHOTO_PREFIX = "day_photo_"
+    private const val DAY_DELETED_PREFIX = "day_deleted_"
+    private const val DAY_DELETED_PHOTO_PREFIX = "day_deleted_photo_"
     private const val DAY_SYNCED = "day_synced_v2"
 
     // 旧版本只记了照片+视频混在一起的数，首次读新字段时把老数据并进照片计数
@@ -3009,6 +3025,10 @@ private object StatsStore {
         return result
     }
 
+    fun dailyDeletedCounts(context: Context): Map<LocalDate, Int> = daily(context, DAY_DELETED_PREFIX)
+
+    fun dailyDeletedPhotoCounts(context: Context): Map<LocalDate, Int> = daily(context, DAY_DELETED_PHOTO_PREFIX)
+
     private fun daily(context: Context, prefix: String): Map<LocalDate, Int> {
         val result = mutableMapOf<LocalDate, Int>()
         shared(context).all.forEach { (key, value) ->
@@ -3023,10 +3043,15 @@ private object StatsStore {
     fun addDeleted(context: Context, amount: Int, video: Boolean = false) {
         if (amount <= 0) return
         val prefs = shared(context)
+        val today = LocalDate.now().toString()
         val typeKey = if (video) DELETED_VIDEO else DELETED_PHOTO
+        val dayDeletedKey = DAY_DELETED_PREFIX + today
+        val dayDeletedPhotoKey = DAY_DELETED_PHOTO_PREFIX + today
         prefs.edit()
             .putInt(DELETED, (prefs.getInt(DELETED, 0) + amount).coerceAtLeast(0))
             .putInt(typeKey, (prefs.getInt(typeKey, 0) + amount).coerceAtLeast(0))
+            .putInt(dayDeletedKey, (prefs.getInt(dayDeletedKey, 0) + amount).coerceAtLeast(0))
+            .putInt(dayDeletedPhotoKey, (prefs.getInt(dayDeletedPhotoKey, 0) + if (video) 0 else amount).coerceAtLeast(0))
             .apply()
     }
 
@@ -4030,14 +4055,12 @@ private fun PhotoViewerScreen(
                                     dropLocally(photo)
                                 } catch (error: android.app.RecoverableSecurityException) {
                                     pendingPhotoMove = photo to target
-                                    Toast.makeText(context, "要移到「${target.name}」，系统会问是否允许修改这张照片", Toast.LENGTH_SHORT).show()
                                     photoMoveRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(error.userAction.actionIntent.intentSender).build())
                                 } catch (_: SecurityException) {
                                     if (Build.VERSION.SDK_INT >= 30) {
                                         runCatching {
                                             val request = MediaStore.createWriteRequest(context.contentResolver, listOf(photo.uri))
                                             pendingPhotoMove = photo to target
-                                            Toast.makeText(context, "要移到「${target.name}」，系统会问是否允许修改这张照片", Toast.LENGTH_SHORT).show()
                                             photoMoveRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
                                         }.onFailure {
                                             pendingPhotoMove = null
